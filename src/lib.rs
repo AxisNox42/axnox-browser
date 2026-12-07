@@ -4,6 +4,7 @@ pub mod history;
 pub mod layout;
 pub mod omnibox;
 pub mod pack;
+pub mod split;
 pub mod store;
 pub mod tabs;
 pub mod theme;

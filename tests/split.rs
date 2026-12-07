@@ -1,0 +1,167 @@
+use axnox_browser::split::*;
+
+fn area() -> Rect {
+    Rect { x: 0., y: 0., w: 1006., h: 600. }
+}
+
+fn overlaps(a: &Rect, b: &Rect) -> bool {
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+#[test]
+fn split_makes_group_half_half() {
+    let mut b = Board::default();
+    let g = b.split(1, 2, Side::Right, SplitMode::Simple).unwrap();
+    let r = pane_rects(&b.group_of(1).unwrap().root, area(), GAP);
+    assert_eq!(
+        r,
+        vec![(1, Rect { x: 0., y: 0., w: 500., h: 600. }), (2, Rect { x: 506., y: 0., w: 500., h: 600. })]
+    );
+    assert_eq!(b.group_of(2).unwrap().id, g);
+}
+
+#[test]
+fn simple_mode_refuses_third() {
+    let mut b = Board::default();
+    b.split(1, 2, Side::Right, SplitMode::Simple).unwrap();
+    assert!(matches!(b.split(2, 3, Side::Bottom, SplitMode::Simple), Err(SplitErr::Full)));
+    assert!(b.split(2, 3, Side::Bottom, SplitMode::Tile).is_ok());
+    assert_eq!(b.members(b.group_of(1).unwrap().id), vec![1, 2, 3]);
+}
+
+#[test]
+fn tile_mode_caps_at_six() {
+    let mut b = Board::default();
+    for n in 2..=6 {
+        b.split(n - 1, n, Side::Right, SplitMode::Tile).unwrap();
+    }
+    assert!(matches!(b.split(6, 7, Side::Right, SplitMode::Tile), Err(SplitErr::Full)));
+    assert_eq!(b.members(b.group_of(1).unwrap().id).len(), MAX_PANES);
+}
+
+#[test]
+fn left_side_puts_new_first() {
+    let mut b = Board::default();
+    let g = b.split(1, 2, Side::Left, SplitMode::Simple).unwrap();
+    assert_eq!(b.members(g), vec![2, 1]);
+    let g = b.split(3, 4, Side::Top, SplitMode::Simple).unwrap();
+    assert_eq!(b.members(g), vec![4, 3]);
+}
+
+#[test]
+fn split_moves_new_tab_out_of_its_old_group() {
+    let mut b = Board::default();
+    b.split(1, 2, Side::Right, SplitMode::Simple).unwrap();
+    b.split(3, 2, Side::Right, SplitMode::Simple).unwrap();
+    assert!(b.group_of(1).is_none());
+    assert_eq!(b.members(b.group_of(3).unwrap().id), vec![3, 2]);
+}
+
+#[test]
+fn remove_collapses() {
+    let mut b = Board::default();
+    let g = b.split(1, 2, Side::Right, SplitMode::Tile).unwrap();
+    b.split(2, 3, Side::Bottom, SplitMode::Tile).unwrap();
+    assert_eq!(b.remove(2), Some(g));
+    assert_eq!(b.members(g), vec![1, 3]);
+    let r = pane_rects(&b.group_of(1).unwrap().root, area(), GAP);
+    assert_eq!(r[1].1, Rect { x: 506., y: 0., w: 500., h: 600. });
+    assert_eq!(b.remove(3), None);
+    assert!(b.group_of(1).is_none());
+}
+
+#[test]
+fn remove_focus_moves_to_sibling() {
+    let mut b = Board::default();
+    b.split(1, 2, Side::Right, SplitMode::Tile).unwrap();
+    b.split(2, 3, Side::Bottom, SplitMode::Tile).unwrap();
+    b.set_focus(2);
+    b.remove(2);
+    assert_eq!(b.group_of(1).unwrap().focus, 3);
+}
+
+#[test]
+fn ungroup_returns_members() {
+    let mut b = Board::default();
+    let g = b.split(1, 2, Side::Right, SplitMode::Simple).unwrap();
+    assert_eq!(b.ungroup(g), vec![1, 2]);
+    assert!(b.group_of(1).is_none() && b.group_of(2).is_none());
+}
+
+#[test]
+fn set_ratio_clamps_to_min_pane() {
+    let mut b = Board::default();
+    let g = b.split(1, 2, Side::Right, SplitMode::Simple).unwrap();
+    b.set_ratio(g, &[], 50., area(), GAP);
+    let r = pane_rects(&b.group_of(1).unwrap().root, area(), GAP);
+    assert_eq!(r[0].1.w, MIN_PANE.0);
+    b.set_ratio(g, &[], 990., area(), GAP);
+    let r = pane_rects(&b.group_of(1).unwrap().root, area(), GAP);
+    assert_eq!(r[1].1.w, MIN_PANE.0);
+    b.set_ratio(g, &[], 306., area(), GAP);
+    let r = pane_rects(&b.group_of(1).unwrap().root, area(), GAP);
+    assert_eq!(r[0].1.w, 306.);
+}
+
+#[test]
+fn tiny_area_no_overlap() {
+    let mut b = Board::default();
+    b.split(1, 2, Side::Right, SplitMode::Tile).unwrap();
+    b.split(2, 3, Side::Bottom, SplitMode::Tile).unwrap();
+    let a = Rect { x: 10., y: 20., w: 300., h: 100. };
+    let r = pane_rects(&b.group_of(1).unwrap().root, a, GAP);
+    assert_eq!(r.len(), 3);
+    for (i, (_, p)) in r.iter().enumerate() {
+        assert!(p.w >= 1. && p.h >= 1., "{p:?}");
+        assert!(p.x >= a.x && p.y >= a.y && p.x + p.w <= a.x + a.w && p.y + p.h <= a.y + a.h, "{p:?}");
+        for (_, q) in &r[i + 1..] {
+            assert!(!overlaps(p, q), "{p:?} {q:?}");
+        }
+    }
+}
+
+#[test]
+fn dividers_match_gaps() {
+    let mut b = Board::default();
+    b.split(1, 2, Side::Right, SplitMode::Simple).unwrap();
+    let d = dividers(&b.group_of(1).unwrap().root, area(), GAP);
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0].rect, Rect { x: 500., y: 0., w: 6., h: 600. });
+    assert_eq!(d[0].dir, Dir::Row);
+    assert!(d[0].path.is_empty());
+}
+
+#[test]
+fn nested_divider_path() {
+    let mut b = Board::default();
+    b.split(1, 2, Side::Right, SplitMode::Tile).unwrap();
+    b.split(2, 3, Side::Bottom, SplitMode::Tile).unwrap();
+    let d = dividers(&b.group_of(1).unwrap().root, area(), GAP);
+    assert_eq!(d.len(), 2);
+    assert_eq!(d[1].path, vec![true]);
+    assert_eq!(d[1].dir, Dir::Col);
+    assert_eq!(d[1].rect, Rect { x: 506., y: 297., w: 500., h: 6. });
+}
+
+#[test]
+fn replace_keeps_shape() {
+    let mut b = Board::default();
+    let g = b.split(1, 2, Side::Right, SplitMode::Simple).unwrap();
+    assert!(b.replace(2, 9));
+    assert_eq!(b.members(g), vec![1, 9]);
+    assert!(!b.replace(42, 43));
+}
+
+#[test]
+fn same_tab_refused() {
+    let mut b = Board::default();
+    assert!(matches!(b.split(1, 1, Side::Right, SplitMode::Simple), Err(SplitErr::Same)));
+}
+
+#[test]
+fn mode_from_key() {
+    assert_eq!(SplitMode::from_key("tile"), SplitMode::Tile);
+    assert_eq!(SplitMode::from_key("float"), SplitMode::Float);
+    assert_eq!(SplitMode::from_key("??"), SplitMode::Simple);
+    assert_eq!(SplitMode::Simple.max_panes(), 2);
+}

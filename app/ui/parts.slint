@@ -98,10 +98,18 @@ component TabItem inherits Rectangle {
             height: 18px;
             y: (parent.height - self.height) / 2;
             border-radius: 5px;
-            background: tab.state == 0 ? Theme.s2 : transparent;
-            border-width: tab.state == 0 ? 0 : 1px;
+            background: tab.has-icon ? transparent : tab.state == 0 ? Theme.s2 : transparent;
+            border-width: tab.has-icon || tab.state == 0 ? 0 : 1px;
             border-color: Theme.border;
-            Text {
+            if tab.has-icon: Image {
+                width: 16px;
+                height: 16px;
+                source: tab.icon;
+                image-fit: contain;
+                // dimmed while loading or while the tab sleeps
+                opacity: tab.loading ? 0.45 : tab.state == 0 ? 1 : 0.55;
+            }
+            if !tab.has-icon: Text {
                 text: tab.loading ? "…" : tab.host == "" ? "·" : tab.host;
                 color: tab.state == 0 ? Theme.text2 : Theme.text3;
                 font-size: 10px;

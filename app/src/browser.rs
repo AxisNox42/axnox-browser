@@ -55,6 +55,9 @@ pub struct Browser {
     pack_layout: Option<Layout>,
     /// Pages created but not loaded yet: kept hidden so the card never flashes white.
     unpainted: HashSet<TabId>,
+    /// Site favicons by host (`chrome::icon_key`), shared by all tabs on that site.
+    /// Loaded lazily from `<data>/favicons/<host>.png`; None = this host has no saved icon.
+    icons: std::cell::RefCell<HashMap<String, Option<slint::Image>>>,
 }
 
 impl Browser {
@@ -84,6 +87,7 @@ impl Browser {
             address_focused: false,
             pack_layout: o.pack_layout,
             unpainted: HashSet::new(),
+            icons: Default::default(),
         };
         let every = Duration::from_secs((30 / b.policy_scale).max(1));
         b.tick_timer.start(TimerMode::Repeated, every, || push(Ev::Tick));
@@ -308,7 +312,22 @@ impl Browser {
     fn refresh_tabs(&self) {
         let Some(ui) = self.ui() else { return };
         let meta = &self.meta;
-        let model = chrome::tab_model(self.tabs.list(), &|id| meta.get(&id).is_some_and(|m| m.loading));
+        let (icons, dir) = (&self.icons, self.data.join("favicons"));
+        let model = chrome::tab_model(self.tabs.list(), &|id| meta.get(&id).is_some_and(|m| m.loading), &|url| {
+            // the browser's own pages (new tab, settings) wear the app icon
+            if url.starts_with("axnox://") {
+                return chrome::app_icon();
+            }
+            let key = chrome::icon_key(url);
+            if !chrome::icon_file_ok(&key) {
+                return None;
+            }
+            icons
+                .borrow_mut()
+                .entry(key)
+                .or_insert_with_key(|k| std::fs::read(dir.join(format!("{k}.png"))).ok().and_then(|b| chrome::decode_icon(&b)))
+                .clone()
+        });
         let br = ui.global::<Bridge>();
         br.set_tabs(model);
         br.set_active_id(self.tabs.active().map_or(-1, |a| a as i32));
@@ -595,6 +614,24 @@ impl Browser {
                     if let Some(h) = &self.history {
                         let _ = h.set_title(&t.url, &title);
                     }
+                }
+                self.changed();
+            }
+            PageEv::Favicon(bytes) => {
+                let Some(key) = self.tabs.get(id).map(|t| chrome::icon_key(&t.url)) else { return };
+                if !chrome::icon_file_ok(&key) {
+                    return;
+                }
+                match chrome::decode_icon(&bytes) {
+                    Some(img) => {
+                        // kept on disk so sleeping and restored tabs show it after a restart
+                        let dir = self.data.join("favicons");
+                        let _ = std::fs::create_dir_all(&dir);
+                        let _ = std::fs::write(dir.join(format!("{key}.png")), &bytes);
+                        self.icons.borrow_mut().insert(key, Some(img));
+                    }
+                    // an empty icon right after a navigation: keep what the site had before
+                    None => return,
                 }
                 self.changed();
             }

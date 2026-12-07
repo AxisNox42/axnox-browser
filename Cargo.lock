@@ -319,6 +319,7 @@ name = "axnox-browser"
 version = "0.1.1"
 dependencies = [
  "axnox_browser",
+ "png",
  "raw-window-handle",
  "serde_json",
  "slint",

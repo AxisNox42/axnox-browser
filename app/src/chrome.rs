@@ -120,7 +120,49 @@ pub fn badge(url: &str) -> String {
     host.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default()
 }
 
-pub fn tab_model(tabs: &[Tab], loading: &dyn Fn(u64) -> bool) -> ModelRc<TabData> {
+/// The host a favicon is cached under ("www." dropped, so both forms share one icon).
+pub fn icon_key(url: &str) -> String {
+    let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+    host.strip_prefix("www.").unwrap_or(&host).to_string()
+}
+
+/// A host usable as a favicon file name (letters, digits, '-', '.'; no "..").
+pub fn icon_file_ok(key: &str) -> bool {
+    !key.is_empty() && key.len() <= 253 && !key.contains("..") && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+}
+
+/// The app icon, for the browser's own pages.
+pub fn app_icon() -> Option<slint::Image> {
+    thread_local! {
+        static ICON: Option<slint::Image> = decode_icon(include_bytes!("../icons/128x128.png"));
+    }
+    ICON.with(|i| i.clone())
+}
+
+/// Decodes a favicon PNG into an image (None when it is not a readable PNG).
+pub fn decode_icon(png_bytes: &[u8]) -> Option<slint::Image> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(png_bytes));
+    dec.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA | png::Transformations::STRIP_16);
+    let mut reader = dec.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let (w, h) = (info.width, info.height);
+    if w == 0 || h == 0 || w > 512 || h > 512 {
+        return None;
+    }
+    let data = &buf[..info.buffer_size()];
+    let rgba: Vec<u8> = match info.color_type {
+        png::ColorType::Rgba => data.to_vec(),
+        png::ColorType::GrayscaleAlpha => data.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect(),
+        png::ColorType::Rgb => data.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::Grayscale => data.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        _ => return None,
+    };
+    let px = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&rgba, w, h);
+    Some(slint::Image::from_rgba8(px))
+}
+
+pub fn tab_model(tabs: &[Tab], loading: &dyn Fn(u64) -> bool, icon: &dyn Fn(&str) -> Option<slint::Image>) -> ModelRc<TabData> {
     let v: Vec<TabData> = tabs
         .iter()
         .map(|t| TabData {
@@ -141,6 +183,8 @@ pub fn tab_model(tabs: &[Tab], loading: &dyn Fn(u64) -> bool) -> ModelRc<TabData
             },
             audible: t.audible,
             loading: loading(t.id),
+            has_icon: icon(&t.url).is_some(),
+            icon: icon(&t.url).unwrap_or_default(),
         })
         .collect();
     ModelRc::new(Rc::new(VecModel::from(v)))

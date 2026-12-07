@@ -10,6 +10,9 @@ export struct TabData {
     state: int,
     audible: bool,
     loading: bool,
+    // site favicon; `has-icon` false shows the first-letter badge
+    icon: image,
+    has-icon: bool,
 }
 
 // One line of parts in a bar. `tabs-plus`: the tab strip draws "+" after its last tab.

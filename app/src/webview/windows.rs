@@ -197,6 +197,21 @@ impl Page {
     }
 }
 
+/// Reads a whole COM stream (favicons are small; capped at 1 MB).
+fn read_stream(st: &windows::Win32::System::Com::IStream) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        let mut n = 0u32;
+        let hr = unsafe { st.Read(buf.as_mut_ptr().cast(), buf.len() as u32, Some(&mut n)) };
+        if hr.is_err() || n == 0 || out.len() > 1 << 20 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n as usize]);
+    }
+    out
+}
+
 unsafe fn hook(view: &WebView, id: TabId) -> windows::core::Result<()> {
     let wv = view.webview();
     let ctl = view.controller();
@@ -261,6 +276,26 @@ unsafe fn hook(view: &WebView, id: TabId) -> windows::core::Result<()> {
         })),
         &mut token,
     )?;
+    if let Ok(wv15) = wv.cast::<ICoreWebView2_15>() {
+        wv15.add_FaviconChanged(
+            &FaviconChangedEventHandler::create(Box::new(move |s, _| {
+                let Some(s) = s.and_then(|s| s.cast::<ICoreWebView2_15>().ok()) else { return Ok(()) };
+                s.GetFavicon(
+                    COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
+                    &GetFaviconCompletedHandler::create(Box::new(move |hr, stream| {
+                        if hr.is_ok() {
+                            if let Some(st) = stream {
+                                push(Ev::Page(id, PageEv::Favicon(read_stream(&st))));
+                            }
+                        }
+                        Ok(())
+                    })),
+                )?;
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
     if let Ok(wv8) = wv.cast::<ICoreWebView2_8>() {
         wv8.add_IsDocumentPlayingAudioChanged(
             &IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |s, _| {

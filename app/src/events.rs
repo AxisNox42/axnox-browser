@@ -57,6 +57,8 @@ pub enum PageEv {
     FormDirty(bool),
     Focused,
     Ipc(String),
+    /// The site icon as PNG bytes (empty: the page has none).
+    Favicon(Vec<u8>),
     /// Shows a new page even if it has not finished loading (fallback timer).
     Reveal,
 }

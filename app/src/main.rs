@@ -8,6 +8,7 @@ mod events;
 mod log;
 mod lean;
 mod pages;
+mod panes;
 mod platform;
 mod settings_ipc;
 mod webview;
@@ -108,6 +109,8 @@ fn main() -> Result<(), slint::PlatformError> {
     br.on_panels(|| {});
     br.on_hole(|name, on, x, y, w, h| push(Ev::Hole(name.to_string(), on.then_some([x, y, w, h]))));
     br.on_side_resized(|w, floating| push(Ev::SideResized(w, floating)));
+    br.on_divider_moved(|i, pos, done| push(Ev::Divider(i.max(0) as usize, pos, done)));
+    br.on_tab_split(|id, cmd| push(Ev::TabSplit(id as u64, cmd.to_string())));
     br.on_download(|cmd, id| push(Ev::DlCmd(cmd.to_string(), id.max(0) as u64)));
     ui.on_content_changed(|| push(Ev::ContentChanged));
     ui.on_dismiss_notice(|| push(Ev::DismissNotice));

@@ -33,13 +33,17 @@ pub fn set_eco(pid: u32, on: bool) -> bool {
     }
 }
 
-/// Re-decides every renderer. `visible` is the page on screen (if any).
-pub fn refresh(env: &ICoreWebView2Environment, visible: Option<ICoreWebView2>) {
+/// Re-decides every renderer. `visible`: the pages on screen (split panes, floating windows).
+pub fn refresh(env: &ICoreWebView2Environment, visible: &[ICoreWebView2]) {
     let Ok(env13) = env.cast::<ICoreWebView2Environment13>() else { return };
-    let visible_frame = visible.and_then(|wv| wv.cast::<ICoreWebView2_20>().ok()).and_then(|wv| {
-        let mut id = 0u32;
-        unsafe { wv.FrameId(&mut id) }.ok().map(|_| id)
-    });
+    let visible_frames: Vec<u32> = visible
+        .iter()
+        .filter_map(|wv| wv.cast::<ICoreWebView2_20>().ok())
+        .filter_map(|wv| {
+            let mut id = 0u32;
+            unsafe { wv.FrameId(&mut id) }.ok().map(|_| id)
+        })
+        .collect();
     let handler = GetProcessExtendedInfosCompletedHandler::create(Box::new(move |hr, list| {
         hr?;
         let Some(list) = list else { return Ok(()) };
@@ -58,7 +62,7 @@ pub fn refresh(env: &ICoreWebView2Environment, visible: Option<ICoreWebView2>) {
             if kind != COREWEBVIEW2_PROCESS_KIND_RENDERER {
                 continue;
             }
-            let shows_visible = visible_frame.is_some_and(|vf| hosts_frame(&info, vf));
+            let shows_visible = visible_frames.iter().any(|&vf| hosts_frame(&info, vf));
             if set_eco(pid as u32, !shows_visible) {
                 changed.push((pid, !shows_visible));
             }

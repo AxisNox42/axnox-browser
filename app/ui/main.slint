@@ -1,9 +1,9 @@
 import { Theme, Icons } from "theme.slint";
-import { Bridge, Overlay, TabData, BarData, SuggestData, DownloadData } from "bridge.slint";
+import { Bridge, Overlay, TabData, BarData, SuggestData, DownloadData, PaneBox, DividerBox } from "bridge.slint";
 import { BarView, AutoBar, Hole, IconButton } from "parts.slint";
 import { AboutSlint, ScrollView } from "std-widgets.slint";
 
-export { Theme, Bridge, Overlay, TabData, BarData, SuggestData, DownloadData }
+export { Theme, Bridge, Overlay, TabData, BarData, SuggestData, DownloadData, PaneBox, DividerBox }
 
 component MenuRow inherits Rectangle {
     in property <string> label;
@@ -236,8 +236,53 @@ export component MainWindow inherits Window {
                     y: pad-t;
                     width: parent.width - pad-l - pad-r;
                     height: parent.height - pad-t - pad-b;
-                    background: Theme.bg;
+                    // split: each pane is its own card, the gaps show the chrome color
+                    background: Bridge.panes.length > 0 ? transparent : Theme.bg;
                     border-radius: fullscreen ? 0 : Theme.radius;
+                    for p in Bridge.panes: Rectangle {
+                        x: p.x - 2px;
+                        y: p.y - 2px;
+                        width: p.w + 4px;
+                        height: p.h + 4px;
+                        border-radius: Theme.radius + 2px;
+                        border-width: p.focused ? 2px : 0px;
+                        border-color: Theme.brand;
+                        Rectangle {
+                            x: 2px;
+                            y: 2px;
+                            width: p.w;
+                            height: p.h;
+                            background: Theme.bg;
+                            border-radius: Theme.radius;
+                        }
+                    }
+                    for d[i] in Bridge.dividers: Rectangle {
+                        x: d.x;
+                        y: d.y;
+                        width: d.w;
+                        height: d.h;
+                        grip := TouchArea {
+                            mouse-cursor: d.row ? col-resize : row-resize;
+                            moved => {
+                                if (self.pressed) {
+                                    Bridge.divider-moved(i, d.row ? d.x + self.mouse-x - self.pressed-x : d.y + self.mouse-y - self.pressed-y, false);
+                                }
+                            }
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.up) {
+                                    Bridge.divider-moved(i, d.row ? d.x + self.mouse-x - self.pressed-x : d.y + self.mouse-y - self.pressed-y, true);
+                                }
+                            }
+                        }
+                        Rectangle {
+                            x: d.row ? (parent.width - 2px) / 2 : (parent.width - 32px) / 2;
+                            y: d.row ? (parent.height - 32px) / 2 : (parent.height - 2px) / 2;
+                            width: d.row ? 2px : 32px;
+                            height: d.row ? 32px : 2px;
+                            border-radius: 1px;
+                            background: grip.has-hover || grip.pressed ? Theme.brand : Theme.text3;
+                        }
+                    }
                 }
             }
             for b in right-bars: BarView {
@@ -497,7 +542,8 @@ export component MainWindow inherits Window {
     // Tab context menu
     property <length> tmenu-w: 200px;
     property <bool> tmenu-pinned: Overlay.tab-menu-pinned;
-    property <length> tmenu-h: (tmenu-pinned ? 4 : 3) * 30px + 8px;
+    property <bool> tmenu-grouped: Overlay.tab-menu-grouped;
+    property <length> tmenu-h: ((tmenu-pinned ? 4 : 3) + 2 + (tmenu-grouped ? 1 : 0)) * 30px + 8px;
     Hole {
         name: "tabmenu";
         on: Overlay.tab-menu-id >= 0;
@@ -517,6 +563,30 @@ export component MainWindow inherits Window {
                 label: tmenu-pinned ? "Space에서 빼기" : "Space에 저장";
                 clicked => {
                     Bridge.pin-tab(Overlay.tab-menu-id, !tmenu-pinned);
+                    Overlay.tab-menu-id = -1;
+                }
+            }
+            MenuRow {
+                label: "오른쪽에 나란히";
+                keys: "Ctrl+Alt+\\";
+                clicked => {
+                    Bridge.tab-split(Overlay.tab-menu-id, "right");
+                    Overlay.tab-menu-id = -1;
+                }
+            }
+            MenuRow {
+                label: "아래에 나란히";
+                keys: "Ctrl+Alt+-";
+                clicked => {
+                    Bridge.tab-split(Overlay.tab-menu-id, "down");
+                    Overlay.tab-menu-id = -1;
+                }
+            }
+            if tmenu-grouped: MenuRow {
+                label: "나누기 풀기";
+                keys: "Ctrl+Alt+U";
+                clicked => {
+                    Bridge.tab-split(Overlay.tab-menu-id, "ungroup");
                     Overlay.tab-menu-id = -1;
                 }
             }

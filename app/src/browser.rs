@@ -2,11 +2,12 @@
 use crate::events::{push, DlEv, Ev, PageEv, Shortcut};
 use crate::webview::downloads as dl;
 use crate::webview::{Engine, Page};
-use crate::{chrome, lean, pages, platform, Bridge, MainWindow, Overlay};
+use crate::{chrome, lean, pages, panes, platform, Bridge, MainWindow, Overlay};
 use axnox_browser::downloads::{List as DlList, Record, Speed, State as DlState};
 use axnox_browser::history::History;
 use axnox_browser::layout::{effective, side_drag, Layout, SideDrag};
 use axnox_browser::omnibox::resolve_input;
+use axnox_browser::split::{Board, Divider, Rect, Side, SplitErr, SplitMode};
 use axnox_browser::store::{load_json, save_json, Session, SessionTab, Settings};
 use axnox_browser::tabs::{Action, TabId, Tabs};
 use slint::{ComponentHandle, Timer, TimerMode};
@@ -48,7 +49,12 @@ pub struct Browser {
     pub settings: Settings,
     data: PathBuf,
     holes: HashMap<String, [f32; 4]>,
-    shown: Option<TabId>,
+    /// Tabs whose pages are on screen in the main window (the shown group, or the active tab).
+    shown: Vec<TabId>,
+    /// Split groups and floating windows.
+    board: Board,
+    /// The dividers on screen (Slint reports drags by index).
+    divs: Vec<Divider>,
     start: Instant,
     policy_scale: u64,
     save_timer: Timer,
@@ -109,7 +115,9 @@ impl Browser {
             settings: o.settings,
             data: o.data,
             holes: HashMap::new(),
-            shown: None,
+            shown: vec![],
+            board: Board::default(),
+            divs: vec![],
             start: Instant::now(),
             policy_scale: o.policy_scale.max(1),
             save_timer: Timer::default(),
@@ -309,6 +317,7 @@ impl Browser {
         for a in self.tabs.activate(id, now) {
             self.act(a);
         }
+        self.board.set_focus(id);
         self.show_active();
         self.changed();
     }
@@ -366,11 +375,9 @@ impl Browser {
         if let Some(a) = self.tabs.unload(id, now) {
             self.act(a);
         }
-        if self.shown == Some(id) {
-            self.shown = None;
-        }
+        let pane = self.leave_group(id);
         if was_active {
-            match self.tabs.fallback(id) {
+            match pane.or_else(|| self.tabs.fallback(id)) {
                 Some(next) => self.activate(next),
                 None => self.blank_tab(),
             }
@@ -387,9 +394,7 @@ impl Browser {
             self.drop_page(id);
             self.unpainted.remove(&id);
             self.meta.remove(&id);
-            if self.shown == Some(id) {
-                self.shown = None;
-            }
+            self.leave_group(id);
         }
         if self.tabs.active().is_none() {
             self.blank_tab();
@@ -404,10 +409,8 @@ impl Browser {
         self.drop_page(id);
         self.unpainted.remove(&id);
         self.meta.remove(&id);
-        if self.shown == Some(id) {
-            self.shown = None;
-        }
-        match self.tabs.close(id, self.now()) {
+        let pane = self.leave_group(id).filter(|_| self.tabs.active() == Some(id));
+        match self.tabs.close(id, self.now()).map(|next| pane.unwrap_or(next)) {
             Some(next) => self.activate(next),
             None => self.blank_tab(),
         }
@@ -435,19 +438,34 @@ impl Browser {
         self.tabs.active().and_then(|a| self.pages.get(&a))
     }
 
-    /// Hides the previous page, shows the active one, and updates the chrome.
+    /// Shows the active tab (with its split group), hides what left the screen, and
+    /// updates the chrome.
     fn show_active(&mut self) {
-        let active = self.tabs.active();
-        if self.shown != active {
-            if let Some(prev) = self.shown.and_then(|s| self.pages.get(&s)) {
-                prev.show(false);
+        let want: Vec<TabId> = match self.tabs.active() {
+            Some(a) => panes::place(&self.board, a, Rect::default()).into_iter().map(|(t, _)| t).collect(),
+            None => vec![],
+        };
+        if want != self.shown {
+            let gone: Vec<TabId> = self.shown.iter().copied().filter(|t| !want.contains(t)).collect();
+            for t in gone {
+                if let Some(p) = self.pages.get(&t) {
+                    p.show(false);
+                }
+                self.trim(t);
             }
-            if let Some(prev) = self.shown {
-                self.trim(prev);
+            self.shown = want;
+            let now = self.now();
+            let visible = self.board.visible(self.tabs.active());
+            for a in self.tabs.set_shown(&visible, now) {
+                self.act(a);
             }
-            self.shown = active;
             self.layout();
-            if let Some(a) = active {
+            for t in self.shown.clone() {
+                self.reveal(t);
+            }
+        } else {
+            self.refresh_panes();
+            if let Some(a) = self.tabs.active() {
                 self.reveal(a);
             }
         }
@@ -455,15 +473,31 @@ impl Browser {
         self.refresh_eco();
     }
 
+    /// Takes a tab out of its split group (closed, asleep). Returns the pane that takes over
+    /// the group's focus, if the group is still on screen.
+    /// `shown` keeps the tab until [`Self::show_active`] sees the change and lays out again.
+    fn leave_group(&mut self, id: TabId) -> Option<TabId> {
+        let focus = self.board.group_of(id).map(|g| g.focus);
+        let g = self.board.remove(id);
+        let next = match g {
+            Some(g) => self.board.groups().iter().find(|x| x.id == g).map(|x| x.focus),
+            None => {
+                // the group dissolved: the other pane is the one left on screen
+                self.shown.iter().copied().find(|&t| t != id)
+            }
+        };
+        focus.and(next)
+    }
+
     /// Shows the page of `id` if it is the visible tab and has painted something.
     fn reveal(&self, id: TabId) {
-        if self.shown != Some(id) || self.unpainted.contains(&id) || self.minimized {
+        if !self.shown.contains(&id) || self.unpainted.contains(&id) || self.minimized {
             return;
         }
         if let Some(p) = self.pages.get(&id) {
             lean::untrim(p);
             p.show(true);
-            if !self.address_focused {
+            if !self.address_focused && self.tabs.active() == Some(id) {
                 p.focus();
             }
         }
@@ -485,14 +519,15 @@ impl Browser {
             return;
         }
         self.minimized = on;
-        let Some(id) = self.shown else { return };
-        if on {
-            if let Some(p) = self.pages.get(&id) {
-                p.show(false);
+        for id in self.shown.clone() {
+            if on {
+                if let Some(p) = self.pages.get(&id) {
+                    p.show(false);
+                }
+                self.trim(id);
+            } else {
+                self.reveal(id);
             }
-            self.trim(id);
-        } else {
-            self.reveal(id);
         }
         self.refresh_eco();
     }
@@ -526,9 +561,14 @@ impl Browser {
     fn refresh_eco(&self) {
         if let Some(env) = self.engine.env() {
             // minimized: only a tab playing sound keeps full speed
-            let audible = self.tabs.active().and_then(|a| self.tabs.get(a)).is_some_and(|t| t.audible);
-            let visible = if self.minimized && !audible { None } else { self.active_page().map(Page::webview) };
-            crate::eco::refresh(env, visible);
+            let visible: Vec<_> = self
+                .board
+                .visible(self.tabs.active())
+                .into_iter()
+                .filter(|&t| !self.minimized || self.tabs.get(t).is_some_and(|x| x.audible))
+                .filter_map(|t| self.pages.get(&t).map(Page::webview))
+                .collect();
+            crate::eco::refresh(env, &visible);
         }
     }
 
@@ -536,6 +576,7 @@ impl Browser {
         let Some(ui) = self.ui() else { return };
         let meta = &self.meta;
         let (icons, dir) = (&self.icons, self.data.join("favicons"));
+        let board = &self.board;
         let rows = chrome::tab_rows(self.tabs.list(), &|id| meta.get(&id).is_some_and(|m| m.loading), &|url| {
             // the browser's own pages (new tab, settings) wear the app icon
             if url.starts_with("axnox://") {
@@ -550,7 +591,7 @@ impl Browser {
                 .entry(key)
                 .or_insert_with_key(|k| std::fs::read(dir.join(format!("{k}.png"))).ok().and_then(|b| chrome::decode_icon(&b)))
                 .clone()
-        });
+        }, &|id| board.group_of(id).is_some());
         let br = ui.global::<Bridge>();
         if let Some(fresh) = chrome::set_tab_rows(br.get_tabs(), rows) {
             br.set_tabs(fresh);
@@ -599,21 +640,137 @@ impl Browser {
         Some((x, y, r - x, b - y, s))
     }
 
+    /// The page area in logical px, at (0, 0).
+    fn area(&self) -> Rect {
+        self.ui().map_or(Rect::default(), |ui| Rect { x: 0., y: 0., w: ui.get_cw(), h: ui.get_ch() })
+    }
+
+    fn mode(&self) -> SplitMode {
+        SplitMode::from_key(&self.settings.split_mode)
+    }
+
     fn layout(&mut self) {
-        let Some((x, y, w, h, s)) = self.content_px() else { return };
-        let holes: Vec<[i32; 4]> = self
-            .holes
-            .values()
-            .map(|[hx, hy, hw, hh]| {
-                let l = (hx * s).round() as i32 - x;
-                let t = (hy * s).round() as i32 - y;
-                [l, t, (hw * s).round() as i32, (hh * s).round() as i32]
-            })
+        let Some((x, y, _, _, s)) = self.content_px() else { return };
+        let Some(ui) = self.ui() else { return };
+        let (cx, cy) = (ui.get_cx(), ui.get_cy());
+        let holes: Vec<[f32; 4]> = self.holes.values().map(|[hx, hy, hw, hh]| [hx - cx, hy - cy, *hw, *hh]).collect();
+        let radius = (ui.get_card_radius() * s).round() as i32;
+        let Some(active) = self.tabs.active() else { return };
+        for (id, r) in panes::place(&self.board, active, self.area()) {
+            let Some(p) = self.pages.get_mut(&id) else { continue };
+            // round edges, not sizes, so neighbouring panes keep the same gap
+            let l = x + (r.x * s).round() as i32;
+            let t = y + (r.y * s).round() as i32;
+            let w = x + ((r.x + r.w) * s).round() as i32 - l;
+            let h = y + ((r.y + r.h) * s).round() as i32 - t;
+            p.set_bounds(l, t, w, h, radius);
+            let px = |v: f32| (v * s).round() as i32;
+            p.set_holes(panes::holes_for(r, &holes).into_iter().map(|[a, b, c, d]| [px(a), px(b), px(c), px(d)]).collect());
+        }
+        self.refresh_panes();
+    }
+
+    /// The pane outlines and dividers the chrome draws in the gaps between pages.
+    fn refresh_panes(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let area = self.area();
+        let (boxes, divs) = match self.tabs.active() {
+            Some(a) if self.board.group_of(a).is_some() => (
+                panes::place(&self.board, a, area)
+                    .into_iter()
+                    .map(|(t, r)| crate::PaneBox { x: r.x, y: r.y, w: r.w, h: r.h, focused: t == a })
+                    .collect(),
+                panes::lines(&self.board, a, area),
+            ),
+            _ => (vec![], vec![]),
+        };
+        let rows: Vec<crate::DividerBox> = divs
+            .iter()
+            .map(|d| crate::DividerBox { x: d.rect.x, y: d.rect.y, w: d.rect.w, h: d.rect.h, row: d.dir == axnox_browser::split::Dir::Row })
             .collect();
-        let radius = self.ui().map_or(0.0, |ui| ui.get_card_radius() * s).round() as i32;
-        if let Some(p) = self.shown.and_then(|id| self.pages.get_mut(&id)) {
-            p.set_bounds(x, y, w, h, radius);
-            p.set_holes(holes);
+        self.divs = divs;
+        let br = ui.global::<Bridge>();
+        if let Some(m) = chrome::set_rows(br.get_panes(), boxes) {
+            br.set_panes(m);
+        }
+        if let Some(m) = chrome::set_rows(br.get_dividers(), rows) {
+            br.set_dividers(m);
+        }
+    }
+
+    /// A divider was dragged: `pos` is where it starts now (page-area coordinates).
+    fn drag_divider(&mut self, i: usize, pos: f32, done: bool) {
+        let (Some(d), Some(a)) = (self.divs.get(i).cloned(), self.tabs.active()) else { return };
+        let Some(g) = self.board.group_of(a).map(|g| g.id) else { return };
+        let area = self.area();
+        self.board.set_ratio(g, &d.path, pos, area, axnox_browser::split::GAP);
+        self.layout();
+        if done {
+            self.changed();
+        }
+    }
+
+    /// Shows `other` next to the active tab.
+    fn split_with(&mut self, other: TabId, side: Side) {
+        let Some(a) = self.tabs.active() else { return };
+        if other == a {
+            return self.split_new(side);
+        }
+        // until floating windows exist, float mode splits like tile mode
+        let mode = match self.mode() {
+            SplitMode::Float => SplitMode::Tile,
+            m => m,
+        };
+        match self.board.split(a, other, side, mode) {
+            Ok(_) => {
+                self.activate(other);
+            }
+            Err(SplitErr::Full) => {
+                if let Some(ui) = self.ui() {
+                    ui.set_notice("설정 > 화면 나누기에서 '자유'를 켜면 더 나눌 수 있어요".into());
+                }
+            }
+            Err(_) => {}
+        }
+    }
+
+    /// A new pane with a new-tab page and the search bar (typing loads it in that pane).
+    fn split_new(&mut self, side: Side) {
+        let Some(a) = self.tabs.active() else { return };
+        let mode = match self.mode() {
+            SplitMode::Float => SplitMode::Tile,
+            m => m,
+        };
+        if self.board.group_of(a).is_some_and(|g| self.board.members(g.id).len() >= mode.max_panes()) {
+            if let Some(ui) = self.ui() {
+                ui.set_notice("설정 > 화면 나누기에서 '자유'를 켜면 더 나눌 수 있어요".into());
+            }
+            return;
+        }
+        let id = self.open_tab(pages::NEWTAB, true, false);
+        self.split_with(id, side);
+        self.open_command(false);
+    }
+
+    fn ungroup(&mut self) {
+        let Some(a) = self.tabs.active() else { return };
+        if let Some(g) = self.board.group_of(a).map(|g| g.id) {
+            self.board.ungroup(g);
+            self.show_active();
+            self.changed();
+        }
+    }
+
+    /// A command from a tab's context menu: right, down, ungroup.
+    fn tab_split(&mut self, id: TabId, cmd: &str) {
+        match cmd {
+            "right" => self.split_with(id, Side::Right),
+            "down" => self.split_with(id, Side::Bottom),
+            "ungroup" => {
+                self.activate(id);
+                self.ungroup();
+            }
+            _ => {}
         }
     }
 
@@ -661,6 +818,8 @@ impl Browser {
                 self.changed();
             }
             Ev::RemoveTab(id) => self.remove_tab(id),
+            Ev::Divider(i, pos, done) => self.drag_divider(i, pos, done),
+            Ev::TabSplit(id, cmd) => self.tab_split(id, &cmd),
             Ev::Submit(text) => self.submit(&text),
             Ev::Command(text, new) => self.command(&text, new),
             Ev::ChromeBlur => {
@@ -855,6 +1014,9 @@ impl Browser {
             Shortcut::Settings => self.open_settings(),
             Shortcut::Compact => self.toggle_compact(),
             Shortcut::Downloads => self.show_downloads(true),
+            Shortcut::SplitRight => self.split_new(Side::Right),
+            Shortcut::SplitDown => self.split_new(Side::Bottom),
+            Shortcut::Ungroup => self.ungroup(),
         }
     }
 
@@ -939,6 +1101,11 @@ impl Browser {
             PageEv::FormDirty(on) => self.tabs.set_form_dirty(id, on, now),
             PageEv::Focused => {
                 self.close_overlays();
+                // a click in another pane of the split makes it the active tab
+                if !active && self.shown.contains(&id) {
+                    self.board.set_focus(id);
+                    self.activate(id);
+                }
                 return;
             }
             PageEv::Ipc(body) => {

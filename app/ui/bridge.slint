@@ -13,6 +13,8 @@ export struct TabData {
     // site favicon; `has-icon` false shows the first-letter badge
     icon: image,
     has-icon: bool,
+    // in a split group
+    grouped: bool,
 }
 
 // One line of parts in a bar. `tabs-plus`: the tab strip draws "+" after its last tab.
@@ -50,7 +52,32 @@ export struct DownloadData {
     state: int,
 }
 
+// A split pane (page-area coordinates). The chrome draws its outline in the gap around it.
+export struct PaneBox {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    focused: bool,
+}
+
+// The gap between two split panes. `row`: panes side by side (drag left/right).
+export struct DividerBox {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    row: bool,
+}
+
 export global Bridge {
+    // split view: panes of the shown group and the dividers between them (empty: not split)
+    in property <[PaneBox]> panes;
+    in property <[DividerBox]> dividers;
+    // divider index, where it starts now (page-area coordinates), mouse let go
+    callback divider-moved(int, length, bool);
+    // tab id; "right", "down", "ungroup"
+    callback tab-split(int, string);
     in property <[TabData]> tabs;
     in property <int> active-id: -1;
     in-out property <string> address;
@@ -132,6 +159,7 @@ export global Overlay {
 
     in-out property <int> tab-menu-id: -1;
     in-out property <bool> tab-menu-pinned;
+    in-out property <bool> tab-menu-grouped;
     in-out property <length> tab-menu-x;
     in-out property <length> tab-menu-y;
 

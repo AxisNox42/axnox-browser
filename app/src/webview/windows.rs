@@ -78,6 +78,9 @@ fn shortcut(vk: u32) -> Option<Shortcut> {
         (true, false, false, 0xBC) => Shortcut::Settings,      // Ctrl+,
         (true, false, true, _) if key == 'C' => Shortcut::Compact,
         (true, false, false, _) if key == 'J' => Shortcut::Downloads,
+        (true, false, true, 0xDC) => Shortcut::SplitRight, // Ctrl+Alt+backslash
+        (true, false, true, 0xBD) => Shortcut::SplitDown,  // Ctrl+Alt+minus
+        (true, false, true, _) if key == 'U' => Shortcut::Ungroup,
         _ => return None,
     })
 }

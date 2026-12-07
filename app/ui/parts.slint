@@ -99,6 +99,7 @@ component TabItem inherits Rectangle {
             } else if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
                 Overlay.tab-menu-id = tab.id;
                 Overlay.tab-menu-pinned = tab.pinned;
+                Overlay.tab-menu-grouped = tab.grouped;
                 Overlay.tab-menu-x = root.absolute-position.x + self.mouse-x;
                 Overlay.tab-menu-y = root.absolute-position.y + self.mouse-y;
                 Overlay.menu-open = false;

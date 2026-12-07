@@ -163,7 +163,12 @@ pub fn decode_icon(png_bytes: &[u8]) -> Option<slint::Image> {
     Some(slint::Image::from_rgba8(px))
 }
 
-pub fn tab_rows(tabs: &[Tab], loading: &dyn Fn(u64) -> bool, icon: &dyn Fn(&str) -> Option<slint::Image>) -> Vec<TabData> {
+pub fn tab_rows(
+    tabs: &[Tab],
+    loading: &dyn Fn(u64) -> bool,
+    icon: &dyn Fn(&str) -> Option<slint::Image>,
+    grouped: &dyn Fn(u64) -> bool,
+) -> Vec<TabData> {
     let v: Vec<TabData> = tabs
         .iter()
         .map(|t| TabData {
@@ -186,6 +191,7 @@ pub fn tab_rows(tabs: &[Tab], loading: &dyn Fn(u64) -> bool, icon: &dyn Fn(&str)
             loading: loading(t.id),
             has_icon: icon(&t.url).is_some(),
             icon: icon(&t.url).unwrap_or_default(),
+            grouped: grouped(t.id),
         })
         .collect();
     v
@@ -194,8 +200,14 @@ pub fn tab_rows(tabs: &[Tab], loading: &dyn Fn(u64) -> bool, icon: &dyn Fn(&str)
 /// Puts `rows` into the tab list the window already shows, changing only rows that differ.
 /// A new model would rebuild every tab item, which drops a press in progress (tab dragging).
 pub fn set_tab_rows(current: ModelRc<TabData>, rows: Vec<TabData>) -> Option<ModelRc<TabData>> {
+    set_rows(current, rows)
+}
+
+/// [`set_tab_rows`] for any list the chrome shows (panes, dividers): keeps the model so
+/// items under the mouse are not rebuilt while dragging.
+pub fn set_rows<T: Clone + PartialEq + 'static>(current: ModelRc<T>, rows: Vec<T>) -> Option<ModelRc<T>> {
     use slint::Model;
-    let Some(m) = current.as_any().downcast_ref::<VecModel<TabData>>() else {
+    let Some(m) = current.as_any().downcast_ref::<VecModel<T>>() else {
         return Some(ModelRc::new(Rc::new(VecModel::from(rows))));
     };
     let n = rows.len();

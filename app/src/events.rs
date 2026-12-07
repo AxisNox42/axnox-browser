@@ -40,6 +40,11 @@ pub enum Ev {
     /// The window was minimized (true) or brought back (false).
     Minimized(bool),
     Tick,
+    /// A split divider (index in the shown list) was dragged to start at this page-area
+    /// position; `true` when the mouse was let go.
+    Divider(usize, f32, bool),
+    /// A split command from a tab's context menu: right, down, ungroup.
+    TabSplit(TabId, String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +60,9 @@ pub enum Shortcut {
     Settings,
     Compact,
     Downloads,
+    SplitRight,
+    SplitDown,
+    Ungroup,
 }
 
 #[derive(Debug, Clone)]

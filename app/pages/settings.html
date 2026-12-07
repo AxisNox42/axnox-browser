@@ -65,6 +65,21 @@
   </section>
 
   <section>
+    <h2>화면 나누기</h2>
+    <div class="card">
+      <div class="row"><div class="t">나누는 방식<small>탭 메뉴의 "오른쪽에 나란히"나 탭을 페이지 가장자리로 끌어 나눕니다. 바꾸면 바로 적용되고, 이미 나눈 화면은 그대로 둡니다</small></div>
+        <select id="splitMode">
+          <option value="simple">기본 (두 칸, 비율 조절)</option>
+          <option value="tile">자유 — 칸 나누기 (최대 6칸)</option>
+          <option value="float">자유 — 떠 있는 창</option>
+        </select>
+      </div>
+      <div class="row"><div class="t">떠 있는 창을 브라우저 안에 가두기<small>끄면 떠 있는 창을 브라우저 밖으로도 옮길 수 있습니다. PIP는 늘 어디든 갈 수 있습니다</small></div>
+        <button class="toggle" id="floatConfine" aria-label="떠 있는 창을 브라우저 안에 가두기"></button></div>
+    </div>
+  </section>
+
+  <section>
     <h2>가볍게</h2>
     <div class="card">
       <div class="row"><div class="t">안 보는 탭 얼리기<small>스크립트를 멈추고 메모리를 줄입니다. 소리 나는 탭·고정 탭·입력 중인 탭은 제외</small></div>

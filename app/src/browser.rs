@@ -169,21 +169,34 @@ impl Browser {
             .iter()
             .map(|t| (t.pinned || temporary).then(|| self.tabs.open_discarded(&t.url, &t.title, t.pinned, now)))
             .collect();
+        // split groups come back as they were (pages load when shown); floating windows
+        // open again once the main window shows a tab
+        self.board = Board::from_session(&s.groups, &s.floats, &|i| ids.get(i).copied().flatten());
+        let floats: Vec<(TabId, Rect)> = self.board.floats().iter().map(|f| (f.tab, f.rect)).collect();
+        for (id, _) in &floats {
+            self.board.unfloat(*id);
+        }
         if !show {
             self.refresh_tabs();
-            return;
+        } else {
+            match ids.get(s.active).copied().flatten().filter(|id| !floats.iter().any(|f| f.0 == *id)) {
+                Some(id) => self.activate(id),
+                None => self.blank_tab(),
+            }
         }
-        match ids.get(s.active).copied().flatten() {
-            Some(id) => self.activate(id),
-            None => self.blank_tab(),
+        for (id, r) in floats {
+            self.float_tab(id, Some(r), false);
         }
     }
 
     pub fn session(&self) -> Session {
         let list = self.tabs.list();
+        let (groups, floats) = self.board.to_session(&|id| list.iter().position(|t| t.id == id));
         Session {
             tabs: list.iter().map(|t| SessionTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned }).collect(),
             active: self.tabs.active().and_then(|a| list.iter().position(|t| t.id == a)).unwrap_or(0),
+            groups,
+            floats,
             ..Session::default()
         }
     }
@@ -1569,6 +1582,7 @@ window.__axnoxPip.on();", crate::webview::PIP_JS)),
         if relayout {
             self.apply_layout();
         }
+        self.place_floats();
         if let Err(e) = save_json(&self.data.join("settings.json"), &self.settings) {
             if let Some(ui) = self.ui() {
                 ui.set_notice(e.into());

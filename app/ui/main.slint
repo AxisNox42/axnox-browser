@@ -2,6 +2,7 @@ import { Theme, Icons } from "theme.slint";
 import { Bridge, Overlay, TabData, BarData, SuggestData, DownloadData, PaneBox, DividerBox } from "bridge.slint";
 import { BarView, AutoBar, Hole, IconButton } from "parts.slint";
 import { AboutSlint, ScrollView } from "std-widgets.slint";
+export { FloatWindow } from "float.slint";
 
 export { Theme, Bridge, Overlay, TabData, BarData, SuggestData, DownloadData, PaneBox, DividerBox }
 
@@ -543,7 +544,7 @@ export component MainWindow inherits Window {
     property <length> tmenu-w: 200px;
     property <bool> tmenu-pinned: Overlay.tab-menu-pinned;
     property <bool> tmenu-grouped: Overlay.tab-menu-grouped;
-    property <length> tmenu-h: ((tmenu-pinned ? 4 : 3) + 2 + (tmenu-grouped ? 1 : 0)) * 30px + 8px;
+    property <length> tmenu-h: ((tmenu-pinned ? 4 : 3) + 2 + (tmenu-grouped ? 1 : 0)) * 30px + 8px + 30px;
     Hole {
         name: "tabmenu";
         on: Overlay.tab-menu-id >= 0;
@@ -579,6 +580,13 @@ export component MainWindow inherits Window {
                 keys: "Ctrl+Alt+-";
                 clicked => {
                     Bridge.tab-split(Overlay.tab-menu-id, "down");
+                    Overlay.tab-menu-id = -1;
+                }
+            }
+            MenuRow {
+                label: Overlay.tab-menu-floating ? "브라우저로 돌려놓기" : "떠 있는 창으로 보기";
+                clicked => {
+                    Bridge.tab-split(Overlay.tab-menu-id, "float");
                     Overlay.tab-menu-id = -1;
                 }
             }

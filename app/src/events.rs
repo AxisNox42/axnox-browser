@@ -49,6 +49,10 @@ pub enum Ev {
     TabDragOver(TabId, f32, f32),
     /// A tab was dropped on the page at (x, y) page-area px.
     TabDropPage(TabId, f32, f32),
+    /// From a floating window: ready, move, resize:<edge>, moved, dock, close, raise.
+    FloatCmd(TabId, String),
+    /// The main window moved (floating windows follow it).
+    MainMoved,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -5,6 +5,7 @@ mod browser;
 mod chrome;
 mod dropguide;
 mod eco;
+mod float;
 mod events;
 mod log;
 mod lean;
@@ -126,6 +127,9 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.window().on_winit_window_event(move |_, ev| {
             if matches!(ev, WindowEvent::Focused(false)) {
                 push(Ev::ChromeBlur);
+            }
+            if matches!(ev, WindowEvent::Moved(_)) {
+                push(Ev::MainMoved);
             }
             if matches!(ev, WindowEvent::Resized(_) | WindowEvent::Occluded(_)) {
                 if let Some(h) = w.upgrade().and_then(|ui| platform::main_hwnd(ui.window())) {

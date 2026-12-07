@@ -169,6 +169,12 @@ impl Page {
         self.apply_region();
     }
 
+    /// Moves the page into another window (floating window, or back to the main window).
+    pub fn reparent(&self, hwnd: isize) -> std::result::Result<(), String> {
+        use wry::WebViewExtWindows;
+        self.view.reparent(hwnd).map_err(|e| format!("페이지를 옮기지 못했습니다: {e}"))
+    }
+
     pub fn show(&self, visible: bool) {
         let _ = self.view.set_visible(visible);
     }

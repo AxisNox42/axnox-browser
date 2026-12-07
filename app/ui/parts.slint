@@ -111,6 +111,7 @@ component TabItem inherits Rectangle {
                 Overlay.tab-menu-id = tab.id;
                 Overlay.tab-menu-pinned = tab.pinned;
                 Overlay.tab-menu-grouped = tab.grouped;
+                Overlay.tab-menu-floating = tab.floating;
                 Overlay.tab-menu-x = root.absolute-position.x + self.mouse-x;
                 Overlay.tab-menu-y = root.absolute-position.y + self.mouse-y;
                 Overlay.menu-open = false;
@@ -213,11 +214,17 @@ component TabItem inherits Rectangle {
             font-italic: tab.state == 2;
         }
         // in a floating window
-        if tab.floating: Text {
-            vertical-alignment: center;
-            text: "◳";
-            color: Theme.text3;
-            font-size: Theme.font-size;
+        if tab.floating: Path {
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            // a small window over a big one
+            commands: "M3 6 L17 6 L17 18 L3 18 Z M9 3 L21 3 L21 13";
+            stroke: Theme.text2;
+            stroke-width: 1.8px;
+            fill: transparent;
         }
         if tab.audible: Path {
             width: 14px;

@@ -1,0 +1,76 @@
+import { Theme, Icons } from "theme.slint";
+import { IconButton } from "parts.slint";
+
+// A tab in its own small window (floating window or picture-in-picture). Rust moves the
+// tab's web page into this window, under the header (PIP has no header: the page draws its
+// own controls).
+export component FloatWindow inherits Window {
+    in property <string> page-title;
+    in property <bool> header: true;
+    // window edges: 1 left, 2 right, 3 top, 4 top-left, 5 top-right, 6 bottom, 7 bottom-left, 8 bottom-right
+    callback start-move();
+    callback start-resize(int);
+    callback dock();
+    callback close-float();
+    callback activated();
+    out property <length> header-h: header ? 28px : 0px;
+    no-frame: true;
+    title: page-title;
+    icon: @image-url("../icons/128x128.png");
+    background: Theme.bg;
+    min-width: 200px;
+    min-height: 120px;
+
+    if header: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: header-h;
+        background: Theme.s1;
+        TouchArea {
+            mouse-cursor: move;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    root.activated();
+                    root.start-move();
+                }
+            }
+            double-clicked => { root.dock(); }
+        }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 2px;
+            spacing: 2px;
+            Text {
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                overflow: elide;
+                text: root.page-title;
+                color: Theme.text2;
+                font-size: Theme.font-size - 1px;
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                box: 24px;
+                icon: Icons.panels;
+                clicked => { root.dock(); }
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                box: 24px;
+                icon: Icons.close;
+                clicked => { root.close-float(); }
+            }
+        }
+    }
+    // resize grips along the edges (the page covers the middle)
+    property <length> g: 6px;
+    TouchArea { x: 0; y: g; width: g; height: parent.height - 2 * g; mouse-cursor: ew-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(1); } } }
+    TouchArea { x: parent.width - g; y: g; width: g; height: parent.height - 2 * g; mouse-cursor: ew-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(2); } } }
+    TouchArea { x: g; y: 0; width: parent.width - 2 * g; height: header ? 3px : g; mouse-cursor: ns-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(3); } } }
+    TouchArea { x: 0; y: 0; width: g; height: g; mouse-cursor: nwse-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(4); } } }
+    TouchArea { x: parent.width - g; y: 0; width: g; height: g; mouse-cursor: nesw-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(5); } } }
+    TouchArea { x: g; y: parent.height - g; width: parent.width - 2 * g; height: g; mouse-cursor: ns-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(6); } } }
+    TouchArea { x: 0; y: parent.height - g; width: g; height: g; mouse-cursor: nesw-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(7); } } }
+    TouchArea { x: parent.width - g; y: parent.height - g; width: g; height: g; mouse-cursor: nwse-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { root.start-resize(8); } } }
+}

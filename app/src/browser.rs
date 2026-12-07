@@ -7,7 +7,8 @@ use axnox_browser::downloads::{List as DlList, Record, Speed, State as DlState};
 use axnox_browser::history::History;
 use axnox_browser::layout::{effective, side_drag, Layout, SideDrag};
 use axnox_browser::omnibox::resolve_input;
-use axnox_browser::split::{Board, Divider, Rect, Side, SplitErr, SplitMode};
+use crate::float::FloatWin;
+use axnox_browser::split::{clamp_inside, Board, Divider, Rect, Side, SplitErr, SplitMode};
 use axnox_browser::store::{load_json, save_json, Session, SessionTab, Settings};
 use axnox_browser::tabs::{Action, TabId, Tabs};
 use slint::{ComponentHandle, Timer, TimerMode};
@@ -55,6 +56,8 @@ pub struct Browser {
     board: Board,
     /// The dividers on screen (Slint reports drags by index).
     divs: Vec<Divider>,
+    /// The windows of floating tabs (and picture-in-picture).
+    floats: HashMap<TabId, FloatWin>,
     start: Instant,
     policy_scale: u64,
     save_timer: Timer,
@@ -118,6 +121,7 @@ impl Browser {
             shown: vec![],
             board: Board::default(),
             divs: vec![],
+            floats: HashMap::new(),
             start: Instant::now(),
             policy_scale: o.policy_scale.max(1),
             save_timer: Timer::default(),
@@ -215,6 +219,9 @@ impl Browser {
                 self.pages.insert(id, p);
                 self.unpainted.insert(id);
                 Timer::single_shot(REVEAL_AFTER, move || push(Ev::Page(id, PageEv::Reveal)));
+                if self.floats.get(&id).is_some_and(|w| w.hwnd().is_some()) {
+                    self.attach_page(id);
+                }
             }
             Err(e) => {
                 crate::log::line(&e);
@@ -313,6 +320,20 @@ impl Browser {
     }
 
     pub fn activate(&mut self, id: TabId) {
+        if self.board.float_of(id).is_some() {
+            // a floating tab never becomes the main window's tab: its window comes forward
+            if let Some(w) = self.floats.get(&id) {
+                w.front();
+            }
+            let cur = self.tabs.active().filter(|&a| a != id && self.board.float_of(a).is_none());
+            if cur.is_none() {
+                match self.next_main(id) {
+                    Some(n) => self.activate(n),
+                    None => self.blank_tab(),
+                }
+            }
+            return;
+        }
         let now = self.now();
         for a in self.tabs.activate(id, now) {
             self.act(a);
@@ -477,6 +498,10 @@ impl Browser {
     /// the group's focus, if the group is still on screen.
     /// `shown` keeps the tab until [`Self::show_active`] sees the change and lays out again.
     fn leave_group(&mut self, id: TabId) -> Option<TabId> {
+        if self.board.float_of(id).is_some() {
+            self.close_float(id);
+            return None;
+        }
         let focus = self.board.group_of(id).map(|g| g.focus);
         let g = self.board.remove(id);
         let next = match g {
@@ -710,6 +735,7 @@ impl Browser {
         br.set_page_w(ui.get_cw());
         br.set_page_h(ui.get_ch());
         self.refresh_panes();
+        self.place_floats();
     }
 
     /// The pane under (x, y) page-area px and where a tab dropped there would go.
@@ -737,6 +763,14 @@ impl Browser {
         crate::dropguide::hide();
         let Some((target, _, zone)) = self.drop_target(x, y) else { return };
         if target == id {
+            return;
+        }
+        if self.mode() == SplitMode::Float {
+            // free mode: the tab floats where it was dropped
+            let d = crate::float::default_rect(self.area());
+            let r = Rect { x: x - d.w / 2.0, y: y - 14.0, ..d };
+            let r = clamp_inside(r, self.area());
+            self.float_tab(id, Some(r), false);
             return;
         }
         match zone {
@@ -810,11 +844,10 @@ impl Browser {
         if other == a {
             return self.split_new(side);
         }
-        // until floating windows exist, float mode splits like tile mode
-        let mode = match self.mode() {
-            SplitMode::Float => SplitMode::Tile,
-            m => m,
-        };
+        let mode = self.mode();
+        if mode == SplitMode::Float {
+            return self.float_tab(other, None, false);
+        }
         match self.board.split(a, other, side, mode) {
             Ok(_) => {
                 self.activate(other);
@@ -859,6 +892,13 @@ impl Browser {
     fn tab_split(&mut self, id: TabId, cmd: &str) {
         match cmd {
             "right" => self.split_with(id, Side::Right),
+            "float" => {
+                if self.board.float_of(id).is_some() {
+                    self.unfloat_tab(id);
+                } else {
+                    self.float_tab(id, None, false);
+                }
+            }
             "down" => self.split_with(id, Side::Bottom),
             "ungroup" => {
                 self.activate(id);
@@ -872,6 +912,208 @@ impl Browser {
                 }
             }
             _ => {}
+        }
+    }
+
+    // ---- floating windows -----------------------------------------------------------
+
+    /// A tab the main window can show instead of `except` (not floating).
+    fn next_main(&self, except: TabId) -> Option<TabId> {
+        let ok = |t: TabId| t != except && self.board.float_of(t).is_none();
+        self.tabs.fallback(except).filter(|&t| ok(t)).or_else(|| self.tabs.list().iter().map(|t| t.id).find(|&t| ok(t)))
+    }
+
+    /// Tells the tab list which tabs are on screen (main window and floating windows).
+    fn sync_shown(&mut self) {
+        let now = self.now();
+        let visible = self.board.visible(self.tabs.active());
+        for a in self.tabs.set_shown(&visible, now) {
+            self.act(a);
+        }
+    }
+
+    /// The page area's top-left on screen (physical px) and the main window's scale.
+    fn page_origin(&self) -> Option<(i32, i32, f32)> {
+        let ui = self.ui()?;
+        let h = platform::main_hwnd(ui.window())?;
+        let (x, y, _, _, s) = self.content_px()?;
+        let mut p = windows::Win32::Foundation::POINT { x, y };
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ClientToScreen(h, &mut p);
+        }
+        Some((p.x, p.y, s))
+    }
+
+    /// Puts tab `id` in a window of its own. `rect`: page-area logical px (picture-in-picture:
+    /// screen logical px); None = the default place.
+    pub fn float_tab(&mut self, id: TabId, rect: Option<Rect>, pip: bool) {
+        if self.tabs.get(id).is_none() {
+            return;
+        }
+        if let Some(w) = self.floats.get(&id) {
+            w.front();
+            return;
+        }
+        let rect = match rect {
+            Some(r) => r,
+            None if pip => self.ui().and_then(|ui| platform::main_hwnd(ui.window())).map_or(
+                Rect { x: 0., y: 0., w: 480., h: 270. },
+                |h| crate::float::pip_default_rect(crate::float::work_area(h, self.page_origin().map_or(1.0, |o| o.2))),
+            ),
+            None => crate::float::default_rect(self.area()),
+        };
+        let title = self.tabs.get(id).map(|t| t.title.clone()).unwrap_or_default();
+        let w = match FloatWin::open(id, &title, pip) {
+            Ok(w) => w,
+            Err(e) => {
+                if let Some(ui) = self.ui() {
+                    ui.set_notice(e.into());
+                }
+                return;
+            }
+        };
+        let was_active = self.tabs.active() == Some(id);
+        let pane = self.leave_group(id);
+        self.board.float(id, rect, pip);
+        self.floats.insert(id, w);
+        self.place_float(id);
+        if let Some(w) = self.floats.get(&id) {
+            let _ = w.ui.show();
+            w.when_ready(id);
+        }
+        if was_active {
+            match pane.or_else(|| self.next_main(id)) {
+                Some(n) => self.activate(n),
+                None => self.blank_tab(),
+            }
+        } else {
+            self.show_active();
+        }
+        self.sync_shown();
+        self.refresh_tabs();
+        self.changed();
+    }
+
+    /// Back into the main window (as the active tab).
+    pub fn unfloat_tab(&mut self, id: TabId) {
+        self.close_command();
+        self.close_float(id);
+        self.activate(id);
+        self.sync_shown();
+        self.changed();
+    }
+
+    /// Closes the floating window of `id`; its page goes back into the main window (hidden).
+    fn close_float(&mut self, id: TabId) {
+        self.board.unfloat(id);
+        let Some(w) = self.floats.remove(&id) else { return };
+        if let Some(main) = self.ui().and_then(|ui| platform::main_hwnd(ui.window())) {
+            for p in [self.pages.get(&id), self.parked.get(&id)].into_iter().flatten() {
+                p.show(false);
+                if let Err(e) = p.reparent(main.0 as isize) {
+                    crate::log::line(&e);
+                }
+            }
+        }
+        let _ = w.ui.hide();
+        self.refresh_tabs();
+    }
+
+    /// The floating window exists: page in, window owned (or top-most).
+    fn float_ready(&mut self, id: TabId) {
+        let Some(main) = self.ui().and_then(|ui| platform::main_hwnd(ui.window())) else { return };
+        let Some(w) = self.floats.get(&id) else { return };
+        w.attach(main);
+        self.place_float(id);
+        self.attach_page(id);
+    }
+
+    /// Moves the page of `id` into its floating window and fits it under the header.
+    fn attach_page(&mut self, id: TabId) {
+        let Some(w) = self.floats.get(&id) else { return };
+        let (Some(h), Some((x, y, pw, ph))) = (w.hwnd(), w.page_px()) else { return };
+        let Some(p) = self.pages.get_mut(&id) else { return };
+        if let Err(e) = p.reparent(h.0 as isize) {
+            crate::log::line(&e);
+            return;
+        }
+        p.set_holes(vec![]);
+        p.set_bounds(x, y, pw, ph, 0);
+        lean::untrim(p);
+        p.show(true);
+    }
+
+    /// Puts the window of `id` where the board says.
+    fn place_float(&self, id: TabId) {
+        let (Some(f), Some(w), Some((ox, oy, s))) = (self.board.float_of(id), self.floats.get(&id), self.page_origin()) else {
+            return;
+        };
+        let r = f.rect;
+        let p = |v: f32| (v * s).round() as i32;
+        let (x, y) = if f.pip { (p(r.x), p(r.y)) } else { (ox + p(r.x), oy + p(r.y)) };
+        w.set_rect_px(x, y, p(r.w), p(r.h));
+    }
+
+    /// The main window moved or changed size: floating windows keep their place in it
+    /// (kept inside the page area when the setting says so).
+    fn place_floats(&mut self) {
+        let area = self.area();
+        let confine = self.settings.float_confine;
+        let ids: Vec<TabId> = self.board.floats().iter().filter(|f| !f.pip).map(|f| f.tab).collect();
+        for id in ids {
+            if confine && area.w > 0.0 {
+                if let Some(f) = self.board.float_mut(id) {
+                    f.rect = clamp_inside(f.rect, area);
+                }
+            }
+            self.place_float(id);
+        }
+    }
+
+    /// A command from a floating window.
+    fn float_cmd(&mut self, id: TabId, cmd: &str) {
+        match cmd {
+            "ready" => self.float_ready(id),
+            "move" => {
+                self.board.raise(id);
+                if let Some(w) = self.floats.get(&id) {
+                    w.start_drag(None);
+                }
+            }
+            "dock" => self.unfloat_tab(id),
+            "close" => self.close_tab(id),
+            "raise" => self.board.raise(id),
+            "moved" => self.float_moved(id),
+            c => {
+                if let Some(edge) = c.strip_prefix("resize:").and_then(|e| e.parse().ok()) {
+                    if let Some(w) = self.floats.get(&id) {
+                        w.start_drag(Some(edge));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The user moved or sized a floating window: remember where, refit the page.
+    fn float_moved(&mut self, id: TabId) {
+        let Some(w) = self.floats.get(&id) else { return };
+        if let (Some((x, y, pw, ph)), Some(p)) = (w.page_px(), self.pages.get_mut(&id)) {
+            p.set_bounds(x, y, pw, ph, 0);
+        }
+        let (Some((sx, sy, sw, sh)), Some((ox, oy, s))) = (w.rect_px(), self.page_origin()) else { return };
+        let Some(pip) = self.board.float_of(id).map(|f| f.pip) else { return };
+        let l = |v: i32| v as f32 / s;
+        let r = if pip { Rect { x: l(sx), y: l(sy), w: l(sw), h: l(sh) } } else { Rect { x: l(sx - ox), y: l(sy - oy), w: l(sw), h: l(sh) } };
+        let area = self.area();
+        let fit = if !pip && self.settings.float_confine && area.w > 0.0 { clamp_inside(r, area) } else { r };
+        let Some(f) = self.board.float_mut(id) else { return };
+        let old = f.rect;
+        f.rect = fit;
+        if (fit.x - r.x).abs() > 1.0 || (fit.y - r.y).abs() > 1.0 || (fit.w - r.w).abs() > 1.0 || (fit.h - r.h).abs() > 1.0 {
+            self.place_float(id);
+        }
+        if (old.x - fit.x).abs() > 1.0 || (old.y - fit.y).abs() > 1.0 || (old.w - fit.w).abs() > 1.0 || (old.h - fit.h).abs() > 1.0 {
+            self.changed();
         }
     }
 
@@ -923,6 +1165,8 @@ impl Browser {
             }
             Ev::RemoveTab(id) => self.remove_tab(id),
             Ev::Divider(i, pos, done) => self.drag_divider(i, pos, done),
+            Ev::FloatCmd(id, cmd) => self.float_cmd(id, &cmd),
+            Ev::MainMoved => self.place_floats(),
             Ev::TabSplit(id, cmd) => self.tab_split(id, &cmd),
             Ev::TabDragOver(id, x, y) => self.drag_over(id, x, y),
             Ev::TabDropPage(id, x, y) => self.drop_on_page(id, x, y),
@@ -1144,6 +1388,9 @@ impl Browser {
                 if !title.is_empty() {
                     self.popups.remove(&id);
                 }
+                if let Some(w) = self.floats.get(&id) {
+                    w.ui.set_page_title(title.as_str().into());
+                }
                 if let Some(t) = self.tabs.get_mut(id) {
                     t.title = title.clone();
                     if let Some(h) = &self.history {
@@ -1212,6 +1459,9 @@ impl Browser {
                     self.board.set_focus(id);
                     self.activate(id);
                 }
+                if self.board.float_of(id).is_some() {
+                    self.board.raise(id);
+                }
                 return;
             }
             PageEv::Ipc(body) => {
@@ -1275,6 +1525,9 @@ impl Browser {
         }
         self.save_downloads();
         self.parked.clear();
+        for (_, w) in self.floats.drain() {
+            let _ = w.ui.hide();
+        }
         self.tick_timer.stop();
         self.save_timer.stop();
         self.pages.clear();

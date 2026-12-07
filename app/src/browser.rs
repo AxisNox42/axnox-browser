@@ -381,6 +381,7 @@ impl Browser {
         if let Some(ui) = self.ui() {
             let ov = ui.global::<Overlay>();
             ov.set_menu_open(false);
+            ov.set_about_open(false);
             ov.set_tab_menu_id(-1);
             ov.set_sugg_open(false);
         }
@@ -518,6 +519,15 @@ impl Browser {
             "devtools" => self.active_page().map_or((), Page::devtools),
             "settings" => self.open_settings(),
             "compact" => self.toggle_compact(),
+            "notices" => {
+                if let Some(f) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("THIRD-PARTY-NOTICES.txt"))) {
+                    if f.exists() {
+                        platform::open_file(&f);
+                    } else if let Some(ui) = self.ui() {
+                        ui.set_notice("오픈소스 고지 파일이 없습니다 (설치본에만 들어 있습니다)".into());
+                    }
+                }
+            }
             "tabside" => self.toggle_tab_side(),
             "packdir" => platform::open_folder(axnox_browser::pack::pack_dir()),
             "quit" => {

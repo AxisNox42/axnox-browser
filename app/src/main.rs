@@ -85,6 +85,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Chrome → queue
     let br = ui.global::<Bridge>();
+    br.set_version(env!("CARGO_PKG_VERSION").into());
     br.on_back(|| push(Ev::Back));
     br.on_forward(|| push(Ev::Forward));
     br.on_reload(|| push(Ev::Reload));

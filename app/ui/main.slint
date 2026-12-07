@@ -1,6 +1,7 @@
 import { Theme, Icons } from "theme.slint";
 import { Bridge, Overlay, TabData, BarData, SuggestData } from "bridge.slint";
 import { BarView, AutoBar, Hole, IconButton } from "parts.slint";
+import { AboutSlint } from "std-widgets.slint";
 
 export { Theme, Bridge, Overlay, TabData, BarData, SuggestData }
 
@@ -46,6 +47,7 @@ component Popup inherits Rectangle {
 export component MainWindow inherits Window {
     in property <string> win-title: "AxNox Browser";
     title: win-title;
+    icon: @image-url("../icons/128x128.png");
     preferred-width: 1280px;
     preferred-height: 820px;
     min-width: 480px;
@@ -191,9 +193,10 @@ export component MainWindow inherits Window {
     }
 
     // Click anywhere outside an open menu closes it.
-    if Overlay.menu-open || Overlay.tab-menu-id >= 0 || (Overlay.sugg-open && Bridge.suggestions.length > 0): TouchArea {
+    if Overlay.menu-open || Overlay.about-open || Overlay.tab-menu-id >= 0 || (Overlay.sugg-open && Bridge.suggestions.length > 0): TouchArea {
         clicked => {
             Overlay.menu-open = false;
+            Overlay.about-open = false;
             Overlay.tab-menu-id = -1;
             Overlay.sugg-open = false;
         }
@@ -256,7 +259,7 @@ export component MainWindow inherits Window {
 
     // Main menu
     property <length> menu-w: 240px;
-    property <length> menu-h: 9 * 30px + 3 * 9px + 8px;
+    property <length> menu-h: 10 * 30px + 3 * 9px + 8px;
     property <length> menu-left: max(4px, Overlay.menu-x - menu-w);
     Hole {
         name: "menu";
@@ -284,6 +287,7 @@ export component MainWindow inherits Window {
             Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.border; } }
             MenuRow { label: "설정"; clicked => { Overlay.menu-open = false; Bridge.menu("settings"); } }
             MenuRow { label: "UI 팩 폴더 열기"; clicked => { Overlay.menu-open = false; Bridge.menu("packdir"); } }
+            MenuRow { label: "AxNox Browser 정보"; clicked => { Overlay.menu-open = false; Overlay.about-open = true; } }
             MenuRow { label: "종료"; clicked => { Overlay.menu-open = false; Bridge.menu("quit"); } }
         }
     }
@@ -328,6 +332,61 @@ export component MainWindow inherits Window {
                 clicked => {
                     Bridge.close-tab(Overlay.tab-menu-id);
                     Overlay.tab-menu-id = -1;
+                }
+            }
+        }
+    }
+
+    // About: version, Slint attribution (Slint royalty-free license), open-source notices.
+    property <length> about-w: 360px;
+    property <length> about-h: 330px;
+    property <length> about-x: (root.width - about-w) / 2;
+    property <length> about-y: max(40px, (root.height - about-h) / 2);
+    Hole {
+        name: "about";
+        on: Overlay.about-open;
+        hx: about-x;
+        hy: about-y;
+        hw: about-w;
+        hh: about-h;
+    }
+    if Overlay.about-open: Popup {
+        x: about-x;
+        y: about-y;
+        width: about-w;
+        height: about-h;
+        TouchArea { }
+        VerticalLayout {
+            padding: 18px;
+            spacing: 8px;
+            Text {
+                text: "AxNox Browser";
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "버전 " + Bridge.version + " · 웹 엔진: Microsoft Edge WebView2";
+                color: Theme.text3;
+                font-size: Theme.small;
+                horizontal-alignment: center;
+            }
+            AboutSlint {
+                height: 150px;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: center;
+                MenuRow {
+                    width: 150px;
+                    label: "오픈소스 고지 보기";
+                    clicked => { Bridge.menu("notices"); }
+                }
+                MenuRow {
+                    width: 80px;
+                    label: "닫기";
+                    clicked => { Overlay.about-open = false; }
                 }
             }
         }

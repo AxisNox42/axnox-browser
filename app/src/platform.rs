@@ -51,6 +51,13 @@ pub fn open_folder(dir: Option<PathBuf>) {
     }
 }
 
+/// Opens a file with its default app (e.g. a .txt in Notepad).
+pub fn open_file(path: &std::path::Path) {
+    unsafe {
+        ShellExecuteW(None, &HSTRING::from("open"), &HSTRING::from(path.as_os_str()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
+}
+
 /// Presses Ctrl+<key> for the focused window (used to open the page's own find bar).
 pub fn send_ctrl_key(key: u8) {
     let ev = |vk: VIRTUAL_KEY, up: bool| INPUT {

@@ -45,6 +45,7 @@ export global Bridge {
     in property <bool> can-forward;
     in property <[SuggestData]> suggestions;
     in property <bool> compact;
+    in property <string> version;
     in property <bool> tabs-top;
     in-out property <bool> address-focused;
 
@@ -78,6 +79,7 @@ export global Overlay {
     in-out property <length> addr-w;
 
     in-out property <bool> menu-open;
+    in-out property <bool> about-open;
     in-out property <length> menu-x;
     in-out property <length> menu-y;
 

@@ -300,7 +300,8 @@ pub fn effective(pack: Option<&Layout>, preset: &str, compact: bool, side_width:
         l = l.with_side_width(w);
     }
     if compact {
-        l.compacted()
+        // the slide-in tab panel is always the narrowest sidebar: it covers as little page as it can
+        l.compacted().with_side_width(SIDE_MIN)
     } else {
         l
     }

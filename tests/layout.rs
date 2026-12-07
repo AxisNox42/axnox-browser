@@ -179,3 +179,13 @@ fn dragging_below_min_collapses() {
     assert_eq!(side_drag(f32::NAN), SideDrag::Collapse);
     assert_eq!(side_drag(2000.0), SideDrag::Width(SIDE_MAX));
 }
+
+#[test]
+fn compact_tab_panel_is_minimum_width() {
+    let l = effective(None, "sidebar", true, Some(400));
+    let left = l.bar(Edge::Left).unwrap();
+    assert_eq!(left.mode, BarMode::AutoHide);
+    assert_eq!(left.size, SIDE_MIN);
+    // pinned again: the chosen width comes back
+    assert_eq!(effective(None, "sidebar", false, Some(400)).bar(Edge::Left).unwrap().size, 400);
+}

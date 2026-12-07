@@ -500,14 +500,13 @@ export component AutoBar inherits Rectangle {
     in property <length> area-h;
     in property <length> gutter: 6px;
     property <bool> vertical: edge >= 2;
-    property <bool> dragging: data.resizable && pgrip.dragging;
-    property <length> s: dragging ? pgrip.live : data.size * Theme.density;
+    property <length> s: data.size * Theme.density;
     // a side panel floats inside the page area like a small window
     property <length> inset: vertical ? 6px : 0px;
     // stays out while the mouse is on it, while typing in its address box, or a menu is open
     property <bool> shown: strip.has-hover || panel-ta.has-hover
         || (data.has-address && Bridge.address-focused) || Overlay.menu-open || Overlay.tab-menu-id >= 0
-        || dragging;
+;
     property <length> px: edge == 2 ? area-x + inset : edge == 3 ? area-x + area-w - s - inset : area-x;
     property <length> py: edge == 0 ? area-y : edge == 1 ? area-y + area-h - s : area-y + inset;
     property <length> pw: vertical ? s : area-w;
@@ -538,7 +537,6 @@ export component AutoBar inherits Rectangle {
         height: ph;
         visible: shown || self.x != px || self.y != py;
         animate x, y { duration: Theme.anim; easing: ease-out; }
-        opacity: dragging && pgrip.live < 180px * Theme.density ? 0.6 : 1;
         background: Theme.s1;
         border-radius: Theme.radius;
         border-width: 1px;
@@ -551,15 +549,6 @@ export component AutoBar inherits Rectangle {
                 height: parent.height;
                 data: root.data;
                 vertical: root.vertical;
-            }
-            pgrip := ResizeGrip {
-                visible: root.data.resizable;
-                enabled: root.data.resizable;
-                x: edge == 3 ? 0px : parent.width - self.width;
-                height: parent.height;
-                dir: edge == 3 ? -1 : 1;
-                start-width: root.data.size * Theme.density;
-                done(w) => { Bridge.side-resized(w / Theme.density, true); }
             }
         }
     }

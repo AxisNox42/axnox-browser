@@ -14,6 +14,8 @@ RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\${NAME}"
 InstallDirRegKey HKCU "${UNKEY}" "InstallLocation"
 SetCompressor /SOLID lzma
+!define MUI_ICON "..\app\icons\icon.ico"
+!define MUI_UNICON "..\app\icons\icon.ico"
 !include "MUI2.nsh"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -39,6 +41,7 @@ Section "Install"
     SetOutPath "$INSTDIR"
   !endif
   File "..\app\extensions\README.md"
+  File "..\target\release\THIRD-PARTY-NOTICES.txt"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${EXE}"
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "${NAME}"
@@ -57,6 +60,7 @@ SectionEnd
 Section "Uninstall"
   Delete "$INSTDIR\${EXE}"
   Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\THIRD-PARTY-NOTICES.txt"
   RMDir /r "$INSTDIR\extensions"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"

@@ -1,5 +1,9 @@
-//! Where AxNox Browser keeps its files, and safe JSON load/save.
-use std::path::PathBuf;
+//! Where AxNox Browser keeps its files, settings and session, and safe JSON load/save.
+use crate::omnibox::SearchEngine;
+use crate::tabs::Policy;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 /// `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, `~/.config` elsewhere.
 pub fn config_root() -> Option<PathBuf> {
@@ -11,4 +15,111 @@ pub fn config_root() -> Option<PathBuf> {
     return std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+}
+
+/// `%APPDATA%\AxNox Browser` — settings, session, history.
+pub fn data_dir() -> Option<PathBuf> {
+    config_root().map(|r| r.join("AxNox Browser"))
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub search: SearchEngine,
+    pub freeze_after_min: u32,
+    pub discard_after_min: u32,
+    pub adblock: bool,
+    pub animations: bool,
+    pub restore_session: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            search: SearchEngine::google(),
+            freeze_after_min: 5,
+            discard_after_min: 30,
+            adblock: true,
+            animations: true,
+            restore_session: true,
+        }
+    }
+}
+
+impl Settings {
+    pub fn policy(&self) -> Policy {
+        let freeze = self.freeze_after_min.max(1) as u64 * 60;
+        Policy { freeze_after_s: freeze, discard_after_s: (self.discard_after_min as u64 * 60).max(freeze) }
+    }
+}
+
+pub const SESSION_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionTab {
+    pub url: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Session {
+    pub version: u32,
+    pub tabs: Vec<SessionTab>,
+    pub active: usize,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Session { version: SESSION_VERSION, tabs: vec![], active: 0 }
+    }
+}
+
+fn backup(path: &Path) {
+    let mut bad = path.as_os_str().to_owned();
+    bad.push(".bad");
+    let _ = std::fs::copy(path, PathBuf::from(bad));
+}
+
+/// Reads JSON. Missing file → default, no warning. Unreadable → default, the file is
+/// copied to `<name>.bad`, and a Korean warning is returned.
+pub fn load_json<T: DeserializeOwned + Default>(path: &Path) -> (T, Option<String>) {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (T::default(), None),
+        Err(e) => return (T::default(), Some(format!("{}을(를) 읽지 못했습니다: {e}", path.display()))),
+    };
+    match serde_json::from_str(&text) {
+        Ok(v) => (v, None),
+        Err(e) => {
+            backup(path);
+            (T::default(), Some(format!("{}이(가) 깨져 기본값으로 시작합니다(원본은 .bad): {e}", path.display())))
+        }
+    }
+}
+
+/// Like [`load_json`], and a session from a newer version is set aside the same way.
+pub fn load_session(path: &Path) -> (Session, Option<String>) {
+    let (s, w): (Session, _) = load_json(path);
+    if s.version > SESSION_VERSION {
+        backup(path);
+        return (Session::default(), Some(format!("더 새 버전({})의 세션이라 빈 세션으로 시작합니다", s.version)));
+    }
+    (s, w)
+}
+
+/// Writes to `<name>.tmp` and renames it over the target, so a crash never leaves half a file.
+pub fn save_json<T: Serialize>(path: &Path, v: &T) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("폴더를 만들지 못했습니다: {e}"))?;
+    }
+    let text = serde_json::to_string_pretty(v).map_err(|e| format!("저장할 내용을 만들지 못했습니다: {e}"))?;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, text).map_err(|e| format!("{}에 쓰지 못했습니다: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}을(를) 바꾸지 못했습니다: {e}", path.display()))
 }

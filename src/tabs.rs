@@ -1,0 +1,233 @@
+//! Tab list and lifecycle. Hidden tabs are frozen, then discarded, by [`Tabs::tick`].
+//! Time is always passed in (seconds), so the core has no clock.
+//!
+//! The app calls [`Tabs::activate`] after `open`/`close`/`reopen_closed` to learn whether
+//! the now-active tab needs [`Action::Thaw`] or [`Action::Restore`].
+
+pub type TabId = u64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabState {
+    /// Has a running page.
+    Live,
+    /// Page kept in memory but suspended.
+    Frozen,
+    /// Page closed; only url/title kept. Loads again when activated.
+    Discarded,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tab {
+    pub id: TabId,
+    pub url: String,
+    pub title: String,
+    pub pinned: bool,
+    pub state: TabState,
+    pub audible: bool,
+    pub form_dirty: bool,
+    /// When the tab last stopped being visible (or stopped being protected). `None` while active.
+    pub hidden_since: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Policy {
+    pub freeze_after_s: u64,
+    pub discard_after_s: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Freeze(TabId),
+    Discard(TabId),
+    Thaw(TabId),
+    Restore(TabId),
+}
+
+const MAX_CLOSED: usize = 25;
+
+#[derive(Debug, Default)]
+pub struct Tabs {
+    tabs: Vec<Tab>,
+    active: Option<TabId>,
+    closed: Vec<(usize, Tab)>,
+    next_id: TabId,
+}
+
+impl Tabs {
+    pub fn new() -> Self {
+        Tabs { next_id: 1, ..Default::default() }
+    }
+
+    pub fn list(&self) -> &[Tab] {
+        &self.tabs
+    }
+    pub fn active(&self) -> Option<TabId> {
+        self.active
+    }
+    pub fn get(&self, id: TabId) -> Option<&Tab> {
+        self.tabs.iter().find(|t| t.id == id)
+    }
+    pub fn get_mut(&mut self, id: TabId) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|t| t.id == id)
+    }
+    fn index(&self, id: TabId) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
+    }
+    fn pinned_count(&self) -> usize {
+        self.tabs.iter().filter(|t| t.pinned).count()
+    }
+
+    /// Adds a live tab (not activated). `after_active` puts it right after the active tab.
+    pub fn open(&mut self, url: &str, after_active: bool, now: u64) -> TabId {
+        self.insert_tab(url, "", false, TabState::Live, after_active, now)
+    }
+
+    /// Adds a tab that has no page yet (session restore). It loads when activated.
+    pub fn open_discarded(&mut self, url: &str, title: &str, pinned: bool, now: u64) -> TabId {
+        let id = self.insert_tab(url, title, false, TabState::Discarded, false, now);
+        if pinned {
+            self.set_pinned(id, true);
+        }
+        id
+    }
+
+    fn insert_tab(&mut self, url: &str, title: &str, pinned: bool, state: TabState, after_active: bool, now: u64) -> TabId {
+        let id = self.next_id;
+        self.next_id += 1;
+        let at = match (after_active, self.active.and_then(|a| self.index(a))) {
+            (true, Some(i)) => i + 1,
+            _ => self.tabs.len(),
+        }
+        .max(self.pinned_count());
+        let tab = Tab {
+            id,
+            url: url.into(),
+            title: title.into(),
+            pinned,
+            state,
+            audible: false,
+            form_dirty: false,
+            hidden_since: Some(now),
+        };
+        self.tabs.insert(at, tab);
+        id
+    }
+
+    /// Removes a tab. Returns the active tab afterwards (right neighbour, else left).
+    pub fn close(&mut self, id: TabId, _now: u64) -> Option<TabId> {
+        let Some(i) = self.index(id) else { return self.active };
+        let tab = self.tabs.remove(i);
+        self.closed.push((i, tab));
+        if self.closed.len() > MAX_CLOSED {
+            self.closed.remove(0);
+        }
+        if self.active == Some(id) {
+            self.active = self.tabs.get(i).or_else(|| i.checked_sub(1).and_then(|j| self.tabs.get(j))).map(|t| t.id);
+            if let Some(a) = self.active {
+                if let Some(t) = self.get_mut(a) {
+                    t.hidden_since = None;
+                }
+            }
+        }
+        self.active
+    }
+
+    /// Shows a tab. Returns what the app must do to its page.
+    pub fn activate(&mut self, id: TabId, now: u64) -> Vec<Action> {
+        if self.index(id).is_none() {
+            return vec![];
+        }
+        if let Some(prev) = self.active.filter(|&p| p != id) {
+            if let Some(t) = self.get_mut(prev) {
+                t.hidden_since = Some(now);
+            }
+        }
+        self.active = Some(id);
+        let Some(t) = self.get_mut(id) else { return vec![] };
+        t.hidden_since = None;
+        let act = match t.state {
+            TabState::Live => return vec![],
+            TabState::Frozen => Action::Thaw(id),
+            TabState::Discarded => Action::Restore(id),
+        };
+        t.state = TabState::Live;
+        vec![act]
+    }
+
+    pub fn move_to(&mut self, id: TabId, index: usize) {
+        let Some(i) = self.index(id) else { return };
+        let tab = self.tabs.remove(i);
+        let pinned = self.pinned_count();
+        let at = if tab.pinned { index.min(pinned) } else { index.clamp(pinned, self.tabs.len()) };
+        self.tabs.insert(at, tab);
+    }
+
+    /// Pinned tabs live at the front and are never frozen or discarded.
+    pub fn set_pinned(&mut self, id: TabId, pinned: bool) {
+        let Some(i) = self.index(id) else { return };
+        if self.tabs[i].pinned == pinned {
+            return;
+        }
+        let mut tab = self.tabs.remove(i);
+        tab.pinned = pinned;
+        let at = self.pinned_count();
+        self.tabs.insert(at, tab);
+    }
+
+    pub fn set_audible(&mut self, id: TabId, audible: bool, now: u64) {
+        self.set_protect(id, now, |t| &mut t.audible, audible);
+    }
+
+    pub fn set_form_dirty(&mut self, id: TabId, dirty: bool, now: u64) {
+        self.set_protect(id, now, |t| &mut t.form_dirty, dirty);
+    }
+
+    /// When a protection ends on a hidden tab, its idle clock starts over.
+    fn set_protect(&mut self, id: TabId, now: u64, field: fn(&mut Tab) -> &mut bool, on: bool) {
+        let active = self.active;
+        let Some(t) = self.get_mut(id) else { return };
+        let was = std::mem::replace(field(t), on);
+        if was && !on && active != Some(id) {
+            t.hidden_since = Some(now);
+        }
+    }
+
+    /// Brings back the last closed tab at its old place and makes it active.
+    /// Its page is not loaded yet: call `activate` to get [`Action::Restore`].
+    pub fn reopen_closed(&mut self, now: u64) -> Option<TabId> {
+        let (i, old) = self.closed.pop()?;
+        let id = self.insert_tab(&old.url, &old.title, false, TabState::Discarded, false, now);
+        let at = i.clamp(self.pinned_count(), self.tabs.len() - 1);
+        self.move_to(id, at);
+        if old.pinned {
+            self.set_pinned(id, true);
+        }
+        if let Some(prev) = self.active {
+            if let Some(t) = self.get_mut(prev) {
+                t.hidden_since = Some(now);
+            }
+        }
+        self.active = Some(id);
+        Some(id)
+    }
+
+    pub fn tick(&mut self, now: u64, p: &Policy) -> Vec<Action> {
+        let active = self.active;
+        let mut out = Vec::new();
+        for t in &mut self.tabs {
+            if Some(t.id) == active || t.pinned || t.audible || t.form_dirty {
+                continue;
+            }
+            let Some(since) = t.hidden_since else { continue };
+            let idle = now.saturating_sub(since);
+            if t.state != TabState::Discarded && idle >= p.discard_after_s {
+                t.state = TabState::Discarded;
+                out.push(Action::Discard(t.id));
+            } else if t.state == TabState::Live && idle >= p.freeze_after_s {
+                t.state = TabState::Frozen;
+                out.push(Action::Freeze(t.id));
+            }
+        }
+        out
+    }
+}

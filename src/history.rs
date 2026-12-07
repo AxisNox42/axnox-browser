@@ -1,0 +1,81 @@
+//! Visited pages (SQLite), used for address bar suggestions.
+use rusqlite::{params, Connection};
+use std::path::Path;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suggestion {
+    pub url: String,
+    pub title: String,
+}
+
+pub struct History {
+    db: Connection,
+}
+
+fn err(e: rusqlite::Error) -> String {
+    format!("방문 기록 오류: {e}")
+}
+
+impl History {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("방문 기록 폴더를 만들지 못했습니다: {e}"))?;
+        }
+        Self::init(Connection::open(path).map_err(err)?)
+    }
+
+    pub fn open_in_memory() -> Result<Self, String> {
+        Self::init(Connection::open_in_memory().map_err(err)?)
+    }
+
+    fn init(db: Connection) -> Result<Self, String> {
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE IF NOT EXISTS visits(url TEXT PRIMARY KEY, title TEXT NOT NULL, count INTEGER NOT NULL, last_at INTEGER NOT NULL);",
+        )
+        .map_err(err)?;
+        Ok(History { db })
+    }
+
+    /// Records a visit. Only http(s) and file pages are kept.
+    pub fn visit(&self, url: &str, title: &str, at: u64) -> Result<(), String> {
+        if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file:")) {
+            return Ok(());
+        }
+        self.db
+            .execute(
+                "INSERT INTO visits(url, title, count, last_at) VALUES(?1, ?2, 1, ?3)
+                 ON CONFLICT(url) DO UPDATE SET count = count + 1, last_at = ?3,
+                   title = CASE WHEN ?2 = '' THEN title ELSE ?2 END",
+                params![url, title, at as i64],
+            )
+            .map_err(err)?;
+        Ok(())
+    }
+
+    /// Sets the title of a page already visited (titles arrive after the URL).
+    pub fn set_title(&self, url: &str, title: &str) -> Result<(), String> {
+        if title.is_empty() {
+            return Ok(());
+        }
+        self.db.execute("UPDATE visits SET title = ?2 WHERE url = ?1", params![url, title]).map_err(err)?;
+        Ok(())
+    }
+
+    /// Pages whose URL or title contains `text`, most visited first, then most recent.
+    pub fn suggest(&self, text: &str, limit: usize) -> Result<Vec<Suggestion>, String> {
+        let escaped = text.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let pat = format!("%{escaped}%");
+        let mut st = self
+            .db
+            .prepare_cached(
+                "SELECT url, title FROM visits WHERE url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\'
+                 ORDER BY count DESC, last_at DESC LIMIT ?2",
+            )
+            .map_err(err)?;
+        let rows = st
+            .query_map(params![pat, limit as i64], |r| Ok(Suggestion { url: r.get(0)?, title: r.get(1)? }))
+            .map_err(err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(err)
+    }
+}

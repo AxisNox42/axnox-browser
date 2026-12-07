@@ -1,0 +1,181 @@
+use axnox_browser::tabs::*;
+
+fn p() -> Policy {
+    Policy { freeze_after_s: 300, discard_after_s: 1800 }
+}
+
+/// Two tabs: the first hidden since t=0, the second active.
+fn two() -> (Tabs, TabId, TabId) {
+    let mut t = Tabs::new();
+    let a = t.open("https://a.com/", false, 0);
+    t.activate(a, 0);
+    let b = t.open("https://b.com/", false, 0);
+    t.activate(b, 0);
+    (t, a, b)
+}
+
+#[test]
+fn hidden_tab_freezes_after_300s() {
+    let (mut t, a, _) = two();
+    assert!(t.tick(299, &p()).is_empty());
+    assert_eq!(t.tick(300, &p()), vec![Action::Freeze(a)]);
+    assert_eq!(t.get(a).unwrap().state, TabState::Frozen);
+}
+
+#[test]
+fn frozen_discards_after_1800s() {
+    let (mut t, a, _) = two();
+    t.tick(300, &p());
+    assert!(t.tick(1799, &p()).is_empty());
+    assert_eq!(t.tick(1800, &p()), vec![Action::Discard(a)]);
+    assert_eq!(t.get(a).unwrap().state, TabState::Discarded);
+}
+
+#[test]
+fn long_gap_goes_straight_to_discard() {
+    let (mut t, a, _) = two();
+    assert_eq!(t.tick(5000, &p()), vec![Action::Discard(a)]);
+}
+
+#[test]
+fn active_never_frozen() {
+    let (mut t, _, b) = two();
+    let acts = t.tick(10_000, &p());
+    assert!(!acts.iter().any(|x| matches!(x, Action::Freeze(i) | Action::Discard(i) if *i == b)));
+}
+
+#[test]
+fn audible_never_frozen() {
+    let (mut t, a, _) = two();
+    t.get_mut(a).unwrap().audible = true;
+    assert!(t.tick(10_000, &p()).is_empty());
+}
+
+#[test]
+fn audio_stop_restarts_clock() {
+    let (mut t, a, _) = two();
+    t.get_mut(a).unwrap().audible = true;
+    t.tick(1000, &p());
+    t.set_audible(a, false, 1000);
+    assert!(t.tick(1299, &p()).is_empty());
+    assert_eq!(t.tick(1300, &p()), vec![Action::Freeze(a)]);
+}
+
+#[test]
+fn pinned_never_frozen_or_discarded() {
+    let (mut t, a, _) = two();
+    t.set_pinned(a, true);
+    assert!(t.tick(10_000, &p()).is_empty());
+}
+
+#[test]
+fn form_dirty_never_frozen_or_discarded() {
+    let (mut t, a, _) = two();
+    t.get_mut(a).unwrap().form_dirty = true;
+    assert!(t.tick(10_000, &p()).is_empty());
+}
+
+#[test]
+fn activate_discarded_restores() {
+    let (mut t, a, _) = two();
+    t.tick(5000, &p());
+    assert_eq!(t.activate(a, 5001), vec![Action::Restore(a)]);
+    assert_eq!(t.get(a).unwrap().state, TabState::Live);
+}
+
+#[test]
+fn activate_frozen_thaws() {
+    let (mut t, a, _) = two();
+    t.tick(300, &p());
+    assert_eq!(t.activate(a, 301), vec![Action::Thaw(a)]);
+}
+
+#[test]
+fn close_active_picks_right_then_left() {
+    let mut t = Tabs::new();
+    let a = t.open("a", false, 0);
+    let b = t.open("b", false, 0);
+    let c = t.open("c", false, 0);
+    t.activate(b, 0);
+    assert_eq!(t.close(b, 1), Some(c));
+    assert_eq!(t.active(), Some(c));
+    assert_eq!(t.close(c, 2), Some(a));
+    assert_eq!(t.close(a, 3), None);
+    assert!(t.list().is_empty());
+}
+
+#[test]
+fn close_hidden_keeps_active() {
+    let (mut t, a, b) = two();
+    assert_eq!(t.close(a, 1), Some(b));
+}
+
+#[test]
+fn open_after_active() {
+    let mut t = Tabs::new();
+    let a = t.open("a", false, 0);
+    let _b = t.open("b", false, 0);
+    t.activate(a, 0);
+    let c = t.open("c", true, 0);
+    assert_eq!(t.list().iter().map(|x| x.id).collect::<Vec<_>>()[1], c);
+}
+
+#[test]
+fn reopen_closed_restores_url_and_position() {
+    let mut t = Tabs::new();
+    let _a = t.open("a", false, 0);
+    let b = t.open("b", false, 0);
+    let _c = t.open("c", false, 0);
+    t.close(b, 1);
+    let r = t.reopen_closed(2).unwrap();
+    assert_eq!(t.list()[1].id, r);
+    assert_eq!(t.list()[1].url, "b");
+    assert_eq!(t.active(), Some(r));
+    assert!(t.reopen_closed(3).is_none());
+}
+
+#[test]
+fn pinned_moves_front() {
+    let mut t = Tabs::new();
+    let _a = t.open("a", false, 0);
+    let b = t.open("b", false, 0);
+    t.set_pinned(b, true);
+    assert_eq!(t.list()[0].id, b);
+    // unpinned tabs cannot be moved in front of pinned ones
+    let c = t.open("c", false, 0);
+    t.move_to(c, 0);
+    assert_eq!(t.list()[0].id, b);
+}
+
+#[test]
+fn move_to_reorders() {
+    let mut t = Tabs::new();
+    let a = t.open("a", false, 0);
+    let _b = t.open("b", false, 0);
+    let _c = t.open("c", false, 0);
+    t.move_to(a, 2);
+    assert_eq!(t.list()[2].id, a);
+    t.move_to(a, 99);
+    assert_eq!(t.list()[2].id, a);
+}
+
+#[test]
+fn tick_is_idempotent() {
+    let (mut t, _, _) = two();
+    assert_eq!(t.tick(300, &p()).len(), 1);
+    assert!(t.tick(300, &p()).is_empty());
+}
+
+#[test]
+fn closed_list_capped() {
+    let mut t = Tabs::new();
+    for i in 0..30 {
+        let id = t.open(&format!("u{i}"), false, 0);
+        t.close(id, 0);
+    }
+    let mut n = 0;
+    while t.reopen_closed(1).is_some() {
+        n += 1;
+    }
+    assert_eq!(n, 25);
+}

@@ -137,14 +137,19 @@ fn vertical_rows_group_buttons() {
     assert_eq!(
         items,
         vec![
-            vec![Item::Back, Item::Forward, Item::Reload, Item::Spacer, Item::Menu],
+            vec![Item::Back, Item::Forward, Item::Reload, Item::Spacer, Item::Downloads, Item::Menu],
             vec![Item::Address],
-            vec![Item::NewTab],
             vec![Item::Tabs],
         ]
     );
-    assert!(r[3].stretches());
+    // "new tab" next to the list became its row under the divider
+    assert!(r[2].tabs_plus);
+    assert!(r[2].stretches());
     assert!(!r[0].stretches());
+    // away from the list it keeps its own row
+    let r = rows(&[Item::NewTab, Item::Address, Item::Tabs], true);
+    assert_eq!(r.len(), 3);
+    assert!(!r[2].tabs_plus);
 }
 
 #[test]

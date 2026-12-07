@@ -16,6 +16,22 @@ pub fn handle(b: &mut Browser, from: TabId, body: &str) {
             reply(b, from);
         }
         Some("open_packs") => crate::platform::open_folder(axnox_browser::pack::pack_dir()),
+        Some("pick_download_dir") => {
+            let start = b.download_dir();
+            if let Some(dir) = crate::webview::downloads::pick_folder(b.owner(), start.as_deref()) {
+                let mut s = b.settings.clone();
+                s.download_dir = Some(dir);
+                b.apply_settings(s);
+            }
+            reply(b, from);
+        }
+        Some("reset_download_dir") => {
+            let mut s = b.settings.clone();
+            s.download_dir = None;
+            b.apply_settings(s);
+            reply(b, from);
+        }
+        Some("open_download_dir") => crate::platform::open_folder(b.download_dir().map(std::path::PathBuf::from)),
         _ => {}
     }
 }
@@ -25,6 +41,7 @@ fn reply(b: &Browser, to: TabId) {
         "settings": b.settings,
         "packDir": axnox_browser::pack::pack_dir().map(|p| p.display().to_string()),
         "packWarnings": crate::PACK_WARNINGS.with(|w| w.borrow().clone()),
+        "downloadDir": b.download_dir(),
     });
     if let Some(p) = b.page(to) {
         p.eval(&format!("window.axnoxSettings && window.axnoxSettings({data})"));

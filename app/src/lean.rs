@@ -16,6 +16,17 @@ pub fn freeze(p: &Page) {
     }
 }
 
+/// A page just went out of sight: ask the engine to drop what it can (caches, decoded
+/// images) right away, long before the tab is frozen.
+pub fn trim(p: &Page) {
+    let _ = p.view.set_memory_usage_level(MemoryUsageLevel::Low);
+}
+
+/// Back on screen: normal memory use.
+pub fn untrim(p: &Page) {
+    let _ = p.view.set_memory_usage_level(MemoryUsageLevel::Normal);
+}
+
 pub fn thaw(p: &Page) {
     if let Ok(wv3) = p.webview().cast::<ICoreWebView2_3>() {
         unsafe {

@@ -21,10 +21,12 @@ window.axnoxSettings = (data) => {
   $("sideWidth").value = s.sidebar_width ?? 260;
   $("freeze").value = s.freeze_after_min;
   $("discard").value = s.discard_after_min;
-  for (const [id, key] of [["adblock", "adblock"], ["animations", "animations"], ["restore", "restore_session"], ["compact", "compact"]]) {
+  for (const [id, key] of [["adblock", "adblock"], ["animations", "animations"], ["restore", "restore_session"], ["compact", "compact"], ["dlAsk", "download_ask"]]) {
     $(id).classList.toggle("on", !!s[key]);
   }
   $("packDir").textContent = data.packDir || "";
+  $("dlDir").textContent = (data.downloadDir || "") + (s.download_dir ? "" : " (Windows 다운로드 폴더)");
+  $("dlReset").hidden = !s.download_dir;
   $("packWarnings").replaceChildren(...(data.packWarnings || []).map((w) => {
     const d = document.createElement("div");
     d.className = "warn";
@@ -73,13 +75,15 @@ for (const [id, key] of [["freeze", "freeze_after_min"], ["discard", "discard_af
     save();
   };
 }
-for (const [id, key] of [["adblock", "adblock"], ["animations", "animations"], ["restore", "restore_session"], ["compact", "compact"]]) {
+for (const [id, key] of [["adblock", "adblock"], ["animations", "animations"], ["restore", "restore_session"], ["compact", "compact"], ["dlAsk", "download_ask"]]) {
   $(id).onclick = () => {
     current[key] = !current[key];
     $(id).classList.toggle("on", current[key]);
     save();
   };
 }
+$("dlPick").onclick = () => send({ cmd: "pick_download_dir" });
+$("dlReset").onclick = () => send({ cmd: "reset_download_dir" });
 $("openPacks").onclick = () => send({ cmd: "open_packs" });
 
 send({ cmd: "settings_get" });

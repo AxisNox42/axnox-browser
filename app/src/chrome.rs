@@ -1,5 +1,5 @@
 //! Puts the UI pack (layout + theme) and the tab list onto the Slint window.
-use crate::{BarData, Bridge, MainWindow, RowData, SuggestData, TabData, Theme};
+use crate::{BarData, Bridge, DownloadData, MainWindow, RowData, SuggestData, TabData, Theme};
 use axnox_browser::history::Suggestion;
 use axnox_browser::layout::{rows, Bar, BarMode, Edge, Item, Layout};
 use axnox_browser::tabs::{Tab, TabState};
@@ -22,6 +22,7 @@ fn item_code(i: Item) -> i32 {
         Item::Panels => 6,
         Item::Spacer => 7,
         Item::Menu => 8,
+        Item::Downloads => 9,
     }
 }
 
@@ -162,7 +163,7 @@ pub fn decode_icon(png_bytes: &[u8]) -> Option<slint::Image> {
     Some(slint::Image::from_rgba8(px))
 }
 
-pub fn tab_model(tabs: &[Tab], loading: &dyn Fn(u64) -> bool, icon: &dyn Fn(&str) -> Option<slint::Image>) -> ModelRc<TabData> {
+pub fn tab_rows(tabs: &[Tab], loading: &dyn Fn(u64) -> bool, icon: &dyn Fn(&str) -> Option<slint::Image>) -> Vec<TabData> {
     let v: Vec<TabData> = tabs
         .iter()
         .map(|t| TabData {
@@ -187,11 +188,66 @@ pub fn tab_model(tabs: &[Tab], loading: &dyn Fn(u64) -> bool, icon: &dyn Fn(&str
             icon: icon(&t.url).unwrap_or_default(),
         })
         .collect();
-    ModelRc::new(Rc::new(VecModel::from(v)))
+    v
+}
+
+/// Puts `rows` into the tab list the window already shows, changing only rows that differ.
+/// A new model would rebuild every tab item, which drops a press in progress (tab dragging).
+pub fn set_tab_rows(current: ModelRc<TabData>, rows: Vec<TabData>) -> Option<ModelRc<TabData>> {
+    use slint::Model;
+    let Some(m) = current.as_any().downcast_ref::<VecModel<TabData>>() else {
+        return Some(ModelRc::new(Rc::new(VecModel::from(rows))));
+    };
+    let n = rows.len();
+    for (i, r) in rows.into_iter().enumerate() {
+        if i < m.row_count() {
+            if m.row_data(i).as_ref() != Some(&r) {
+                m.set_row_data(i, r);
+            }
+        } else {
+            m.push(r);
+        }
+    }
+    while m.row_count() > n {
+        m.remove(m.row_count() - 1);
+    }
+    None
 }
 
 pub fn suggest_model(s: &[Suggestion]) -> ModelRc<SuggestData> {
     ModelRc::new(VecModel::from(
         s.iter().map(|x| SuggestData { url: x.url.as_str().into(), title: x.title.as_str().into() }).collect::<Vec<_>>(),
     ))
+}
+
+/// The downloads panel rows. `speed` gives bytes/s of a running download, `missing` tells
+/// which finished files are gone.
+pub fn download_model(
+    list: &axnox_browser::downloads::List,
+    speed: &dyn Fn(u64) -> Option<f64>,
+    missing: &dyn Fn(u64) -> bool,
+) -> ModelRc<DownloadData> {
+    use axnox_browser::downloads::State;
+    let v: Vec<DownloadData> = list
+        .items
+        .iter()
+        .map(|r| {
+            let gone = r.state == State::Done && missing(r.id);
+            DownloadData {
+                id: r.id as i32,
+                name: r.name().into(),
+                badge: r.badge().into(),
+                status: r.status(speed(r.id), !gone).into(),
+                progress: if r.state.active() { r.fraction().unwrap_or(-1.0) } else { 1.0 },
+                state: match r.state {
+                    State::Running => 0,
+                    State::Paused => 1,
+                    State::Done if gone => 4,
+                    State::Done => 2,
+                    State::Cancelled | State::Failed => 3,
+                },
+            }
+        })
+        .collect();
+    ModelRc::new(Rc::new(VecModel::from(v)))
 }

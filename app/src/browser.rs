@@ -1,11 +1,13 @@
 //! Ties the core tab list to the Slint chrome and the web pages.
-use crate::events::{push, Ev, PageEv, Shortcut};
+use crate::events::{push, DlEv, Ev, PageEv, Shortcut};
+use crate::webview::downloads as dl;
 use crate::webview::{Engine, Page};
 use crate::{chrome, lean, pages, platform, Bridge, MainWindow, Overlay};
+use axnox_browser::downloads::{List as DlList, Record, Speed, State as DlState};
 use axnox_browser::history::History;
 use axnox_browser::layout::{effective, side_drag, Layout, SideDrag};
 use axnox_browser::omnibox::resolve_input;
-use axnox_browser::store::{save_json, Session, SessionTab, Settings};
+use axnox_browser::store::{load_json, save_json, Session, SessionTab, Settings};
 use axnox_browser::tabs::{Action, TabId, Tabs};
 use slint::{ComponentHandle, Timer, TimerMode};
 use std::collections::{HashMap, HashSet};
@@ -52,12 +54,33 @@ pub struct Browser {
     save_timer: Timer,
     tick_timer: Timer,
     address_focused: bool,
+    /// When the center search bar last opened (a page focus queued just before must not close it).
+    cmd_opened: Instant,
+    /// Last text typed in the search bar (to tell deleting from typing).
+    last_typed: String,
     pack_layout: Option<Layout>,
     /// Pages created but not loaded yet: kept hidden so the card never flashes white.
     unpainted: HashSet<TabId>,
     /// Site favicons by host (`chrome::icon_key`), shared by all tabs on that site.
     /// Loaded lazily from `<data>/favicons/<host>.png`; None = this host has no saved icon.
     icons: std::cell::RefCell<HashMap<String, Option<slint::Image>>>,
+    /// The download list (newest first), saved in `<data>/downloads.json`.
+    dls: DlList,
+    speeds: HashMap<u64, Speed>,
+    /// Running downloads and the tab whose page started them.
+    dl_tab: HashMap<u64, TabId>,
+    /// Finished downloads whose file is gone (checked when the panel opens).
+    missing: HashSet<u64>,
+    /// Pages of closed tabs kept (hidden) until their downloads finish.
+    parked: HashMap<TabId, Page>,
+    /// Tabs a page opened (new window) and when: if one turns out to be a download, it closes.
+    popups: HashMap<TabId, Instant>,
+    dl_drawn: Instant,
+    dl_opened: Instant,
+    /// First close with downloads running only warns; a second close within a few seconds quits.
+    quit_armed: Option<Instant>,
+    /// The window is minimized: no page is shown.
+    minimized: bool,
 }
 
 impl Browser {
@@ -69,6 +92,13 @@ impl Browser {
                 None
             }
         };
+        let (dls, warn): (DlList, _) = load_json(&o.data.join("downloads.json"));
+        if let Some(w) = warn {
+            ui.set_notice(w.into());
+        }
+        let dls = dls.loaded();
+        dl::set_next_id(dls.next_id());
+        dl::set_ask(o.settings.download_ask);
         let b = Browser {
             ui: ui.as_weak(),
             engine,
@@ -85,10 +115,23 @@ impl Browser {
             save_timer: Timer::default(),
             tick_timer: Timer::default(),
             address_focused: false,
+            cmd_opened: Instant::now(),
+            last_typed: String::new(),
             pack_layout: o.pack_layout,
             unpainted: HashSet::new(),
             icons: Default::default(),
+            dls,
+            speeds: HashMap::new(),
+            dl_tab: HashMap::new(),
+            missing: HashSet::new(),
+            parked: HashMap::new(),
+            popups: HashMap::new(),
+            dl_drawn: Instant::now(),
+            dl_opened: Instant::now(),
+            quit_armed: None,
+            minimized: false,
         };
+        b.refresh_downloads();
         let every = Duration::from_secs((30 / b.policy_scale).max(1));
         b.tick_timer.start(TimerMode::Repeated, every, || push(Ev::Tick));
         b
@@ -104,12 +147,23 @@ impl Browser {
 
     // ---- session ---------------------------------------------------------------------
 
-    pub fn restore(&mut self, s: &Session) {
+    /// Saved Space tabs always come back (asleep); one-time tabs only with `temporary`.
+    /// `show`: open something (the last tab if it came back, else a new tab); false when the
+    /// command line opens pages itself.
+    pub fn restore(&mut self, s: &Session, temporary: bool, show: bool) {
         let now = self.now();
-        let ids: Vec<TabId> = s.tabs.iter().map(|t| self.tabs.open_discarded(&t.url, &t.title, t.pinned, now)).collect();
-        match ids.get(s.active).or(ids.first()) {
-            Some(&id) => self.activate(id),
-            None => self.new_tab(),
+        let ids: Vec<Option<TabId>> = s
+            .tabs
+            .iter()
+            .map(|t| (t.pinned || temporary).then(|| self.tabs.open_discarded(&t.url, &t.title, t.pinned, now)))
+            .collect();
+        if !show {
+            self.refresh_tabs();
+            return;
+        }
+        match ids.get(s.active).copied().flatten() {
+            Some(id) => self.activate(id),
+            None => self.blank_tab(),
         }
     }
 
@@ -148,6 +202,7 @@ impl Browser {
             Ok(p) => {
                 if first {
                     crate::adblock::sync(&p.webview(), crate::adblock::bundled_dir().as_deref(), self.settings.adblock);
+                    dl::set_folder(&p.webview(), self.settings.download_dir.as_deref());
                 }
                 self.pages.insert(id, p);
                 self.unpainted.insert(id);
@@ -172,9 +227,81 @@ impl Browser {
         id
     }
 
+    /// "New tab" from the user (Ctrl+T, +): only the center search bar; the tab is made when
+    /// it is accepted. With nothing on screen a blank tab comes first.
     pub fn new_tab(&mut self) {
+        if self.tabs.active().is_none() {
+            self.blank_tab();
+        } else {
+            self.open_command(true);
+        }
+    }
+
+    /// A new-tab page with the search bar over it (nothing else to show).
+    fn blank_tab(&mut self) {
         self.open_tab(pages::NEWTAB, false, true);
-        self.focus_address();
+        self.open_command(true);
+    }
+
+    fn active_is_blank(&self) -> bool {
+        self.tabs.active().and_then(|a| self.tabs.get(a)).is_some_and(|t| pages::is_newtab(&t.url))
+    }
+
+    /// Shows the center search bar. `new`: accepting opens a new tab (unless the active tab
+    /// is a blank new-tab page, which is used instead); else it navigates the active tab.
+    fn open_command(&mut self, new: bool) {
+        let text = if new || self.active_is_blank() {
+            String::new()
+        } else {
+            self.tabs.active().and_then(|a| self.tabs.get(a)).map(|t| address_text(&t.url)).unwrap_or_default()
+        };
+        // keyboard focus is in the page's window: typing must reach the bar
+        if let Some(p) = self.active_page() {
+            p.focus_parent();
+        }
+        self.address_focused = true;
+        self.cmd_opened = Instant::now();
+        self.last_typed.clear();
+        let Some(ui) = self.ui() else { return };
+        ui.global::<Bridge>().set_suggestions(chrome::suggest_model(&[]));
+        let ov = ui.global::<Overlay>();
+        ov.set_sugg_index(-1);
+        ov.set_cmd_new(new);
+        ov.set_cmd_text(text.into());
+        if ov.get_cmd_open() {
+            // already open: take focus again (new text is shown on the next open)
+            ov.set_cmd_open(false);
+        }
+        ov.set_cmd_open(true);
+        ov.set_menu_open(false);
+        ov.set_dl_open(false);
+    }
+
+    fn close_command(&mut self) {
+        let Some(ui) = self.ui() else { return };
+        let ov = ui.global::<Overlay>();
+        if ov.get_cmd_open() {
+            ov.set_cmd_open(false);
+            self.address_focused = false;
+            self.refresh_chrome();
+        }
+    }
+
+    fn command(&mut self, text: &str, new: bool) {
+        self.close_command();
+        self.address_focused = false;
+        let url = resolve_input(text, &self.settings.search);
+        if url.is_empty() {
+            return;
+        }
+        if new && !self.active_is_blank() {
+            self.open_tab(&url, false, true);
+            if let Some(p) = self.active_page() {
+                p.focus();
+            }
+        } else {
+            self.submit(text);
+        }
     }
 
     pub fn activate(&mut self, id: TabId) {
@@ -205,15 +332,76 @@ impl Browser {
                 }
             }
             Action::Discard(id) => {
-                self.pages.remove(&id);
+                self.drop_page(id);
                 self.unpainted.remove(&id);
                 self.meta.remove(&id);
             }
         }
     }
 
+    /// Closes a tab's page, or hides it until its downloads are done.
+    fn drop_page(&mut self, id: TabId) {
+        if let Some(p) = self.pages.remove(&id) {
+            if self.dl_tab.values().any(|&t| t == id) {
+                p.show(false);
+                self.parked.insert(id, p);
+            }
+        }
+    }
+
+    /// X, Ctrl+W, middle click: a saved Space tab only goes to sleep, a one-time tab closes.
     pub fn close_tab(&mut self, id: TabId) {
-        self.pages.remove(&id);
+        if self.tabs.get(id).is_some_and(|t| t.pinned) {
+            self.sleep_tab(id);
+        } else {
+            self.remove_tab(id);
+        }
+    }
+
+    /// Puts a Space tab to sleep (page closed, tab kept). The view moves to the top
+    /// one-time tab, or a new tab.
+    fn sleep_tab(&mut self, id: TabId) {
+        let now = self.now();
+        let was_active = self.tabs.active() == Some(id);
+        if let Some(a) = self.tabs.unload(id, now) {
+            self.act(a);
+        }
+        if self.shown == Some(id) {
+            self.shown = None;
+        }
+        if was_active {
+            match self.tabs.fallback(id) {
+                Some(next) => self.activate(next),
+                None => self.blank_tab(),
+            }
+        } else {
+            self.refresh_tabs();
+        }
+        self.changed();
+    }
+
+    /// "↓ 탭 정리": closes every one-time tab below the divider.
+    fn clear_temporary(&mut self) {
+        for id in self.tabs.clear_temporary() {
+            self.popups.remove(&id);
+            self.drop_page(id);
+            self.unpainted.remove(&id);
+            self.meta.remove(&id);
+            if self.shown == Some(id) {
+                self.shown = None;
+            }
+        }
+        if self.tabs.active().is_none() {
+            self.blank_tab();
+        } else {
+            self.refresh_tabs();
+        }
+        self.changed();
+    }
+
+    pub fn remove_tab(&mut self, id: TabId) {
+        self.popups.remove(&id);
+        self.drop_page(id);
         self.unpainted.remove(&id);
         self.meta.remove(&id);
         if self.shown == Some(id) {
@@ -221,7 +409,7 @@ impl Browser {
         }
         match self.tabs.close(id, self.now()) {
             Some(next) => self.activate(next),
-            None => self.new_tab(),
+            None => self.blank_tab(),
         }
         self.changed();
     }
@@ -254,6 +442,9 @@ impl Browser {
             if let Some(prev) = self.shown.and_then(|s| self.pages.get(&s)) {
                 prev.show(false);
             }
+            if let Some(prev) = self.shown {
+                self.trim(prev);
+            }
             self.shown = active;
             self.layout();
             if let Some(a) = active {
@@ -266,15 +457,44 @@ impl Browser {
 
     /// Shows the page of `id` if it is the visible tab and has painted something.
     fn reveal(&self, id: TabId) {
-        if self.shown != Some(id) || self.unpainted.contains(&id) {
+        if self.shown != Some(id) || self.unpainted.contains(&id) || self.minimized {
             return;
         }
         if let Some(p) = self.pages.get(&id) {
+            lean::untrim(p);
             p.show(true);
             if !self.address_focused {
                 p.focus();
             }
         }
+    }
+
+    /// Low memory mode for a page out of sight, unless it is playing sound.
+    fn trim(&self, id: TabId) {
+        if self.tabs.get(id).is_some_and(|t| t.audible) {
+            return;
+        }
+        if let Some(p) = self.pages.get(&id) {
+            lean::trim(p);
+        }
+    }
+
+    /// Minimized: the visible page stops drawing too (sound keeps playing).
+    fn set_minimized(&mut self, on: bool) {
+        if self.minimized == on {
+            return;
+        }
+        self.minimized = on;
+        let Some(id) = self.shown else { return };
+        if on {
+            if let Some(p) = self.pages.get(&id) {
+                p.show(false);
+            }
+            self.trim(id);
+        } else {
+            self.reveal(id);
+        }
+        self.refresh_eco();
     }
 
     /// Puts the layout for the current settings (and pack) on the window.
@@ -305,7 +525,10 @@ impl Browser {
     /// Efficiency mode for every renderer that isn't drawing the visible tab.
     fn refresh_eco(&self) {
         if let Some(env) = self.engine.env() {
-            crate::eco::refresh(env, self.active_page().map(Page::webview));
+            // minimized: only a tab playing sound keeps full speed
+            let audible = self.tabs.active().and_then(|a| self.tabs.get(a)).is_some_and(|t| t.audible);
+            let visible = if self.minimized && !audible { None } else { self.active_page().map(Page::webview) };
+            crate::eco::refresh(env, visible);
         }
     }
 
@@ -313,7 +536,7 @@ impl Browser {
         let Some(ui) = self.ui() else { return };
         let meta = &self.meta;
         let (icons, dir) = (&self.icons, self.data.join("favicons"));
-        let model = chrome::tab_model(self.tabs.list(), &|id| meta.get(&id).is_some_and(|m| m.loading), &|url| {
+        let rows = chrome::tab_rows(self.tabs.list(), &|id| meta.get(&id).is_some_and(|m| m.loading), &|url| {
             // the browser's own pages (new tab, settings) wear the app icon
             if url.starts_with("axnox://") {
                 return chrome::app_icon();
@@ -329,7 +552,10 @@ impl Browser {
                 .clone()
         });
         let br = ui.global::<Bridge>();
-        br.set_tabs(model);
+        if let Some(fresh) = chrome::set_tab_rows(br.get_tabs(), rows) {
+            br.set_tabs(fresh);
+        }
+        br.set_pinned_count(self.tabs.list().iter().filter(|t| t.pinned).count() as i32);
         br.set_active_id(self.tabs.active().map_or(-1, |a| a as i32));
     }
 
@@ -355,14 +581,9 @@ impl Browser {
         );
     }
 
-    fn focus_address(&self) {
-        if let Some(p) = self.active_page() {
-            p.focus_parent();
-        }
-        if let Some(ui) = self.ui() {
-            let ov = ui.global::<Overlay>();
-            ov.set_focus_address(ov.get_focus_address() + 1);
-        }
+    /// Ctrl+L, F6, Alt+D, a click on the address: the center bar with this page's address.
+    fn focus_address(&mut self) {
+        self.open_command(false);
     }
 
     // ---- layout ----------------------------------------------------------------------
@@ -403,6 +624,10 @@ impl Browser {
             ov.set_about_open(false);
             ov.set_tab_menu_id(-1);
             ov.set_sugg_open(false);
+            // a panel that just opened by itself stays (the page takes focus right after)
+            if self.dl_opened.elapsed() > Duration::from_millis(800) {
+                ov.set_dl_open(false);
+            }
         }
     }
 
@@ -430,11 +655,41 @@ impl Browser {
                 self.refresh_tabs();
                 self.changed();
             }
+            Ev::PlaceTab(id, i, pinned) => {
+                self.tabs.place(id, i, pinned);
+                self.refresh_tabs();
+                self.changed();
+            }
+            Ev::RemoveTab(id) => self.remove_tab(id),
             Ev::Submit(text) => self.submit(&text),
+            Ev::Command(text, new) => self.command(&text, new),
+            Ev::ChromeBlur => {
+                if self.cmd_opened.elapsed() > Duration::from_millis(300) {
+                    self.close_command();
+                }
+                // a click in the page puts the open-at-start tab panel away (not the page's own
+                // focus while starting up)
+                if self.start.elapsed() > Duration::from_secs(3) {
+                    if let Some(ui) = self.ui() {
+                        ui.global::<Overlay>().set_peek_tabs(false);
+                    }
+                }
+            }
             Ev::Typing(text) => {
                 let list = self.history.as_ref().and_then(|h| h.suggest(&text, 8).ok()).unwrap_or_default();
+                // deleting (Backspace over the filled-in part) never fills in again
+                let deleting = text.len() <= self.last_typed.len() && self.last_typed.starts_with(&text);
+                self.last_typed = text.clone();
+                let fill = if deleting { None } else { axnox_browser::history::inline_completion(&text, &list) };
                 if let Some(ui) = self.ui() {
-                    ui.global::<Bridge>().set_suggestions(chrome::suggest_model(&list));
+                    let br = ui.global::<Bridge>();
+                    br.set_suggestions(chrome::suggest_model(&list));
+                    let fill = fill.unwrap_or_default();
+                    br.set_completion_to(fill.len() as i32);
+                    br.set_completion(fill.into());
+                    br.set_completion_for(text.as_str().into());
+                    br.set_completion_from(text.len() as i32);
+                    br.set_completion_seq(br.get_completion_seq() + 1);
                 }
             }
             Ev::AddressFocus(on) => {
@@ -481,7 +736,10 @@ impl Browser {
             }
             Ev::Key(k) => self.key(k),
             Ev::Page(id, pe) => self.page_event(id, pe),
+            Ev::Dl(e) => self.download_event(e),
+            Ev::DlCmd(cmd, id) => self.download_cmd(&cmd, id),
             Ev::SaveSession => self.save_session(),
+            Ev::Minimized(on) => self.set_minimized(on),
             Ev::Tick => {
                 let p = self.settings.policy();
                 let p = axnox_browser::tabs::Policy {
@@ -529,6 +787,8 @@ impl Browser {
         match cmd {
             "newtab" => self.new_tab(),
             "reopen" => self.reopen(),
+            "clear-temp" => self.clear_temporary(),
+            "address" => self.focus_address(),
             "find" => {
                 if let Some(p) = self.active_page() {
                     p.focus();
@@ -537,7 +797,8 @@ impl Browser {
             }
             "devtools" => self.active_page().map_or((), Page::devtools),
             "settings" => self.open_settings(),
-            "compact" => self.toggle_compact(),
+"compact" => self.toggle_compact(),
+            "downloads" => self.show_downloads(true),
             "notices" => {
                 if let Some(f) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("THIRD-PARTY-NOTICES.txt"))) {
                     if f.exists() {
@@ -550,8 +811,10 @@ impl Browser {
             "tabside" => self.toggle_tab_side(),
             "packdir" => platform::open_folder(axnox_browser::pack::pack_dir()),
             "quit" => {
-                self.save_session();
-                let _ = slint::quit_event_loop();
+                if self.confirm_quit() {
+                    self.shutdown();
+                    let _ = slint::quit_event_loop();
+                }
             }
             _ => {}
         }
@@ -591,6 +854,7 @@ impl Browser {
             }
             Shortcut::Settings => self.open_settings(),
             Shortcut::Compact => self.toggle_compact(),
+            Shortcut::Downloads => self.show_downloads(true),
         }
     }
 
@@ -609,6 +873,9 @@ impl Browser {
                 self.changed();
             }
             PageEv::Title(title) => {
+                if !title.is_empty() {
+                    self.popups.remove(&id);
+                }
                 if let Some(t) = self.tabs.get_mut(id) {
                     t.title = title.clone();
                     if let Some(h) = &self.history {
@@ -656,7 +923,8 @@ impl Browser {
                 m.forward = forward;
             }
             PageEv::NewWindow(url) => {
-                self.open_tab(&url, true, true);
+                let t = self.open_tab(&url, true, true);
+                self.popups.insert(t, Instant::now());
                 return;
             }
             PageEv::FullScreen(on) => {
@@ -690,9 +958,20 @@ impl Browser {
     }
 
     pub fn apply_settings(&mut self, s: Settings) {
+        if s.download_dir != self.settings.download_dir {
+            if let Some(p) = self.active_page() {
+                dl::set_folder(&p.webview(), s.download_dir.as_deref());
+            }
+        }
+        dl::set_ask(s.download_ask);
         if s.adblock != self.settings.adblock {
             if let Some(p) = self.active_page() {
                 crate::adblock::sync(&p.webview(), crate::adblock::bundled_dir().as_deref(), s.adblock);
+            }
+        }
+        if s.animations != self.settings.animations {
+            if let Some(ui) = self.ui() {
+                ui.global::<crate::Theme>().set_anim(if s.animations { 150 } else { 0 });
             }
         }
         let relayout = s.compact != self.settings.compact
@@ -712,9 +991,243 @@ impl Browser {
     /// Closes every page before the window goes away.
     pub fn shutdown(&mut self) {
         self.save_session();
+        // running downloads stop with the app: cancel them (removes the partial files)
+        let running: Vec<u64> = self.dls.items.iter().filter(|r| r.state.active()).map(|r| r.id).collect();
+        for id in running {
+            dl::cancel(id);
+            if let Some(r) = self.dls.get_mut(id) {
+                r.state = DlState::Failed;
+                r.reason = "앱이 닫혀 중단됨".into();
+            }
+        }
+        self.save_downloads();
+        self.parked.clear();
         self.tick_timer.stop();
         self.save_timer.stop();
         self.pages.clear();
+    }
+}
+
+impl Browser {
+    // ---- downloads -------------------------------------------------------------------
+
+    /// The folder downloads go to.
+    pub fn download_dir(&self) -> Option<String> {
+        self.settings.download_dir.clone().or_else(dl::system_folder)
+    }
+
+    pub fn owner(&self) -> Option<windows::Win32::Foundation::HWND> {
+        self.ui().and_then(|ui| platform::main_hwnd(ui.window()))
+    }
+
+    fn save_downloads(&self) {
+        let _ = save_json(&self.data.join("downloads.json"), &self.dls);
+    }
+
+    fn check_missing(&mut self) {
+        self.missing = self
+            .dls
+            .items
+            .iter()
+            .filter(|r| r.state == DlState::Done && !std::path::Path::new(&r.path).exists())
+            .map(|r| r.id)
+            .collect();
+    }
+
+    fn refresh_downloads(&self) {
+        let Some(ui) = self.ui() else { return };
+        let br = ui.global::<Bridge>();
+        let speeds = &self.speeds;
+        let missing = &self.missing;
+        br.set_downloads(chrome::download_model(&self.dls, &|id| speeds.get(&id).and_then(Speed::rate), &|id| missing.contains(&id)));
+        br.set_dl_active(self.dls.active() as i32);
+        br.set_dl_progress(self.dls.overall().unwrap_or(-1.0));
+        if self.dls.items.is_empty() {
+            ui.global::<Overlay>().set_dl_open(false);
+        }
+    }
+
+    /// Opens the panel at the page's top right corner (`toggle`: closes it if open).
+    fn show_downloads(&mut self, toggle: bool) {
+        let Some(ui) = self.ui() else { return };
+        let ov = ui.global::<Overlay>();
+        if toggle && ov.get_dl_open() {
+            ov.set_dl_open(false);
+            return;
+        }
+        ov.set_dl_x(ui.get_cx() + ui.get_cw() - 8.0);
+        ov.set_dl_y(ui.get_cy() + 8.0);
+        ov.set_menu_open(false);
+        self.check_missing();
+        self.refresh_downloads();
+        self.dl_opened = Instant::now();
+        ov.set_dl_open(true);
+    }
+
+    /// A download is over (done, failed, cancelled): its tab may sleep or close again.
+    fn download_over(&mut self, id: u64) {
+        self.speeds.remove(&id);
+        let Some(tab) = self.dl_tab.remove(&id) else { return };
+        if self.dl_tab.values().any(|&t| t == tab) {
+            return;
+        }
+        self.tabs.set_downloading(tab, false, self.now());
+        self.parked.remove(&tab);
+    }
+
+    fn download_event(&mut self, e: DlEv) {
+        match e {
+            DlEv::Started { id, tab, url, path, total } => {
+                self.dls.add(Record { id, url, path, total, started: unix_now(), ..Default::default() });
+                self.speeds.insert(id, Speed::default());
+                self.dl_tab.insert(id, tab);
+                self.tabs.set_downloading(tab, true, self.now());
+                // a link opened a new tab only to download: that empty tab goes away
+                let popup = self.popups.get(&tab).is_some_and(|t| t.elapsed() < Duration::from_secs(30));
+                if popup && self.tabs.get(tab).is_some_and(|t| t.title.is_empty()) {
+                    self.remove_tab(tab);
+                }
+                self.save_downloads();
+                if !self.settings.download_ask {
+                    self.show_downloads(false);
+                } else {
+                    self.refresh_downloads();
+                }
+            }
+            DlEv::Ask(id) => {
+                let start = self.dls.get(id).map(|r| r.path.clone()).unwrap_or_default();
+                match dl::ask_save_path(self.owner(), &start) {
+                    Some(p) => {
+                        dl::answer(id, Some(&p));
+                        if let Some(r) = self.dls.get_mut(id) {
+                            r.path = p;
+                        }
+                        self.save_downloads();
+                        self.show_downloads(false);
+                    }
+                    None => {
+                        dl::answer(id, None);
+                        self.dls.items.retain(|r| r.id != id);
+                        self.download_over(id);
+                        self.save_downloads();
+                        self.refresh_downloads();
+                    }
+                }
+            }
+            DlEv::Progress { id, received, total } => {
+                let Some(r) = self.dls.get_mut(id) else { return };
+                r.received = received;
+                if total.is_some() {
+                    r.total = total;
+                }
+                let t = self.start.elapsed().as_secs_f64();
+                self.speeds.entry(id).or_default().sample(t, received);
+                if self.dl_drawn.elapsed() >= Duration::from_millis(250) {
+                    self.dl_drawn = Instant::now();
+                    self.refresh_downloads();
+                }
+            }
+            DlEv::State { id, state, reason, path, received, total } => {
+                let Some(r) = self.dls.get_mut(id) else {
+                    self.download_over(id);
+                    return;
+                };
+                r.state = state;
+                r.reason = reason;
+                r.received = received;
+                if total.is_some() {
+                    r.total = total;
+                }
+                if !path.is_empty() {
+                    r.path = path;
+                }
+                if !state.active() {
+                    self.download_over(id);
+                    // a failed one keeps its operation: "retry" may resume it
+                    if state != DlState::Failed {
+                        dl::forget(id);
+                    }
+                }
+                self.missing.remove(&id);
+                self.save_downloads();
+                self.refresh_downloads();
+            }
+        }
+    }
+
+    fn download_cmd(&mut self, cmd: &str, id: u64) {
+        let path = self.dls.get(id).map(|r| r.path.clone()).unwrap_or_default();
+        match cmd {
+            "open" => {
+                if std::path::Path::new(&path).exists() {
+                    platform::open_file(std::path::Path::new(&path));
+                    if let Some(ui) = self.ui() {
+                        ui.global::<Overlay>().set_dl_open(false);
+                    }
+                } else {
+                    self.missing.insert(id);
+                }
+            }
+            "folder" => dl::show_in_folder(&path),
+            "pause" => dl::pause(id),
+            "resume" => {
+                if !dl::resume(id) {
+                    self.download_cmd("retry", id);
+                    return;
+                }
+            }
+            "cancel" => dl::cancel(id),
+            "retry" => {
+                if dl::resume(id) {
+                    return;
+                }
+                let Some(url) = self.dls.get(id).map(|r| r.url.clone()) else { return };
+                dl::forget(id);
+                self.dls.items.retain(|r| r.id != id);
+                // asking the page for the file again starts a new download
+                match self.active_page() {
+                    Some(p) if !url.is_empty() => p.navigate(&url),
+                    _ if !url.is_empty() => {
+                        self.open_tab(&url, false, false);
+                    }
+                    _ => {}
+                }
+                self.save_downloads();
+            }
+            "remove" => {
+                if self.dls.remove(id) {
+                    dl::forget(id);
+                    self.save_downloads();
+                }
+            }
+            "clear" => {
+                for r in self.dls.items.iter().filter(|r| !r.state.active()) {
+                    dl::forget(r.id);
+                }
+                self.dls.clear_finished();
+                self.save_downloads();
+            }
+            "dir" => platform::open_folder(self.download_dir().map(PathBuf::from)),
+            "panel" => {
+                self.dl_opened = Instant::now();
+                self.check_missing();
+            }
+            _ => {}
+        }
+        self.refresh_downloads();
+    }
+
+    /// False (and a warning) the first time the window closes while downloads run.
+    pub fn confirm_quit(&mut self) -> bool {
+        let n = self.dls.active();
+        if n == 0 || self.quit_armed.is_some_and(|t| t.elapsed() < Duration::from_secs(8)) {
+            return true;
+        }
+        self.quit_armed = Some(Instant::now());
+        if let Some(ui) = self.ui() {
+            ui.set_notice(format!("다운로드 {n}개가 진행 중입니다 — 8초 안에 한 번 더 닫으면 취소하고 종료합니다").into());
+        }
+        false
     }
 }
 

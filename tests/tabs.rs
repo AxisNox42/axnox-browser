@@ -62,10 +62,55 @@ fn audio_stop_restarts_clock() {
 }
 
 #[test]
-fn pinned_never_frozen_or_discarded() {
+fn saved_space_tabs_also_sleep_when_hidden() {
     let (mut t, a, _) = two();
     t.set_pinned(a, true);
-    assert!(t.tick(10_000, &p()).is_empty());
+    assert_eq!(t.tick(10_000, &p()), vec![Action::Discard(a)]);
+}
+
+#[test]
+fn place_moves_across_the_divider() {
+    let mut t = Tabs::new();
+    let a = t.open("a", false, 0);
+    let b = t.open("b", false, 0);
+    let c = t.open("c", false, 0);
+    t.place(c, 0, true);
+    t.place(b, 5, true);
+    let ids: Vec<_> = t.list().iter().map(|x| (x.id, x.pinned)).collect();
+    assert_eq!(ids, vec![(c, true), (b, true), (a, false)]);
+    // back below the divider, at the top of the one-time tabs
+    t.place(c, 0, false);
+    let ids: Vec<_> = t.list().iter().map(|x| (x.id, x.pinned)).collect();
+    assert_eq!(ids, vec![(b, true), (c, false), (a, false)]);
+}
+
+#[test]
+fn unload_keeps_the_saved_tab_without_its_page() {
+    let (mut t, a, b) = two();
+    t.set_pinned(b, true);
+    assert_eq!(t.unload(b, 5), Some(Action::Discard(b)));
+    assert_eq!(t.get(b).unwrap().state, TabState::Discarded);
+    assert_eq!(t.unload(b, 6), None);
+    assert_eq!(t.fallback(b), Some(a));
+    assert_eq!(t.list().len(), 2);
+    // waking it loads the page again
+    assert_eq!(t.activate(b, 7), vec![Action::Restore(b)]);
+}
+
+#[test]
+fn clear_temporary_closes_only_one_time_tabs() {
+    let (mut t, a, b) = two();
+    t.set_pinned(a, true);
+    let c = t.open("c", false, 0);
+    let mut gone = t.clear_temporary();
+    gone.sort();
+    assert_eq!(gone, vec![b, c]);
+    assert_eq!(t.list().len(), 1);
+    // the active tab (b) was closed
+    assert_eq!(t.active(), None);
+    // and can come back
+    assert!(t.reopen_closed(1).is_some());
+    assert_eq!(t.list().len(), 2);
 }
 
 #[test]
@@ -73,6 +118,17 @@ fn form_dirty_never_frozen_or_discarded() {
     let (mut t, a, _) = two();
     t.get_mut(a).unwrap().form_dirty = true;
     assert!(t.tick(10_000, &p()).is_empty());
+}
+
+#[test]
+fn downloading_never_frozen_or_discarded_until_done() {
+    let (mut t, a, _) = two();
+    t.set_downloading(a, true, 0);
+    assert!(t.tick(10_000, &p()).is_empty());
+    // done: its idle clock starts over, so it doesn't vanish the same second
+    t.set_downloading(a, false, 10_000);
+    assert!(t.tick(10_001, &p()).is_empty());
+    assert!(!t.tick(20_000, &p()).is_empty());
 }
 
 #[test]

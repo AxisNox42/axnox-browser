@@ -71,6 +71,8 @@ pub enum Item {
     Panels,
     Spacer,
     Menu,
+    /// The downloads button (shown only once something was downloaded).
+    Downloads,
 }
 
 impl Item {
@@ -85,6 +87,7 @@ impl Item {
             "panels" => Item::Panels,
             "spacer" => Item::Spacer,
             "menu" => Item::Menu,
+            "downloads" => Item::Downloads,
             _ => return None,
         })
     }
@@ -118,6 +121,7 @@ impl Layout {
                     Item::Forward,
                     Item::Reload,
                     Item::Spacer,
+                    Item::Downloads,
                     Item::Menu,
                     Item::Address,
                     Item::NewTab,
@@ -136,7 +140,7 @@ impl Layout {
                 Bar {
                     size: 42,
                     mode: BarMode::Fixed,
-                    items: vec![Item::Back, Item::Forward, Item::Reload, Item::Address, Item::Menu],
+                    items: vec![Item::Back, Item::Forward, Item::Reload, Item::Address, Item::Downloads, Item::Menu],
                 },
             ],
             ..Layout::default()
@@ -311,7 +315,7 @@ pub fn effective(pack: Option<&Layout>, preset: &str, compact: bool, side_width:
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub items: Vec<Item>,
-    /// Horizontal tab strip draws the new tab button right after its last tab.
+    /// The tab strip draws the new tab button itself (after the last tab, or under the divider).
     pub tabs_plus: bool,
 }
 
@@ -323,12 +327,13 @@ impl Row {
 }
 
 fn small(i: Item) -> bool {
-    matches!(i, Item::Back | Item::Forward | Item::Reload | Item::Panels | Item::Menu | Item::Spacer)
+    matches!(i, Item::Back | Item::Forward | Item::Reload | Item::Panels | Item::Menu | Item::Downloads | Item::Spacer)
 }
 
 /// How a bar's parts are laid out. A horizontal bar is one row; `newtab` right after `tabs`
 /// moves into the tab strip. A vertical bar stacks rows: runs of buttons (and spacers between
-/// them) share a row, while the tab list, the address box and "new tab" get a row each.
+/// them) share a row, while the tab list, the address box and "new tab" get a row each;
+/// `newtab` next to `tabs` moves into the tab list (its "+ new tab" row under the divider).
 pub fn rows(items: &[Item], vertical: bool) -> Vec<Row> {
     if !vertical {
         let mut v = Vec::new();
@@ -342,6 +347,18 @@ pub fn rows(items: &[Item], vertical: bool) -> Vec<Row> {
         }
         return vec![Row { items: v, tabs_plus: plus }];
     }
+    // `newtab` right before or after `tabs` becomes the "+ new tab" row inside the tab list
+    let mut list: Vec<Item> = Vec::new();
+    let mut plus = false;
+    for (i, &it) in items.iter().enumerate() {
+        let next_to_tabs = (i > 0 && items[i - 1] == Item::Tabs) || items.get(i + 1) == Some(&Item::Tabs);
+        if it == Item::NewTab && next_to_tabs && !plus {
+            plus = true;
+            continue;
+        }
+        list.push(it);
+    }
+    let items = &list[..];
     let mut out: Vec<Row> = Vec::new();
     let mut run: Vec<Item> = Vec::new();
     let flush = |run: &mut Vec<Item>, out: &mut Vec<Row>| {
@@ -360,7 +377,7 @@ pub fn rows(items: &[Item], vertical: bool) -> Vec<Row> {
             run.push(it);
         } else {
             flush(&mut run, &mut out);
-            out.push(Row { items: vec![it], tabs_plus: false });
+            out.push(Row { items: vec![it], tabs_plus: plus && it == Item::Tabs });
         }
     }
     flush(&mut run, &mut out);

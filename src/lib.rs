@@ -1,4 +1,5 @@
 //! AxNox Browser core: everything here is OS independent and unit tested.
+pub mod downloads;
 pub mod history;
 pub mod layout;
 pub mod omnibox;

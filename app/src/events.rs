@@ -1,6 +1,7 @@
 //! One queue for everything that happens (chrome clicks, page events). Handlers only push;
 //! the queue is drained from a zero-delay Slint timer, so nothing runs re-entrantly inside
 //! a WebView2 or Slint callback.
+use axnox_browser::downloads::State;
 use axnox_browser::tabs::TabId;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -16,6 +17,11 @@ pub enum Ev {
     ActivateTab(TabId),
     MoveTab(TabId, usize),
     PinTab(TabId, bool),
+    Command(String, bool),
+    /// The main window lost keyboard focus (a click in the page).
+    ChromeBlur,
+    PlaceTab(TabId, usize, bool),
+    RemoveTab(TabId),
     Submit(String),
     Typing(String),
     AddressFocus(bool),
@@ -27,7 +33,12 @@ pub enum Ev {
     DismissNotice,
     Key(Shortcut),
     Page(TabId, PageEv),
+    Dl(DlEv),
+    /// A command from the downloads panel (open, folder, pause, resume, cancel, retry, remove, clear, dir, panel).
+    DlCmd(String, u64),
     SaveSession,
+    /// The window was minimized (true) or brought back (false).
+    Minimized(bool),
     Tick,
 }
 
@@ -43,6 +54,7 @@ pub enum Shortcut {
     LastTab,
     Settings,
     Compact,
+    Downloads,
 }
 
 #[derive(Debug, Clone)]
@@ -61,6 +73,16 @@ pub enum PageEv {
     Favicon(Vec<u8>),
     /// Shows a new page even if it has not finished loading (fallback timer).
     Reveal,
+}
+
+/// What a download did (from the web engine).
+#[derive(Debug, Clone)]
+pub enum DlEv {
+    Started { id: u64, tab: TabId, url: String, path: String, total: Option<u64> },
+    Progress { id: u64, received: u64, total: Option<u64> },
+    State { id: u64, state: State, reason: String, path: String, received: u64, total: Option<u64> },
+    /// Held until the user picks where to save it.
+    Ask(u64),
 }
 
 thread_local! {

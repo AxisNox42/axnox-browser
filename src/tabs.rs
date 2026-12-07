@@ -25,6 +25,8 @@ pub struct Tab {
     pub state: TabState,
     pub audible: bool,
     pub form_dirty: bool,
+    /// A download from this page is running (closing its page would stop it).
+    pub downloading: bool,
     /// When the tab last stopped being visible (or stopped being protected). `None` while active.
     pub hidden_since: Option<u64>,
 }
@@ -107,6 +109,7 @@ impl Tabs {
             state,
             audible: false,
             form_dirty: false,
+            downloading: false,
             hidden_since: Some(now),
         };
         self.tabs.insert(at, tab);
@@ -162,7 +165,7 @@ impl Tabs {
         self.tabs.insert(at, tab);
     }
 
-    /// Pinned tabs live at the front and are never frozen or discarded.
+    /// Pinned tabs (the saved "Space" above the divider) live at the front.
     pub fn set_pinned(&mut self, id: TabId, pinned: bool) {
         let Some(i) = self.index(id) else { return };
         if self.tabs[i].pinned == pinned {
@@ -174,12 +177,68 @@ impl Tabs {
         self.tabs.insert(at, tab);
     }
 
+    /// Puts a tab in a section (`pinned`: the Space above the divider) at `index` within it.
+    pub fn place(&mut self, id: TabId, index: usize, pinned: bool) {
+        let Some(i) = self.index(id) else { return };
+        let mut tab = self.tabs.remove(i);
+        tab.pinned = pinned;
+        let np = self.pinned_count();
+        let at = if pinned { index.min(np) } else { (np + index).min(self.tabs.len()) };
+        self.tabs.insert(at, tab);
+    }
+
+    /// Puts a saved tab to sleep: its page goes, the tab stays. Returns the page action, if
+    /// the tab still had a page. The caller picks another active tab ([`Tabs::fallback`]).
+    pub fn unload(&mut self, id: TabId, now: u64) -> Option<Action> {
+        let t = self.get_mut(id)?;
+        if t.hidden_since.is_none() {
+            t.hidden_since = Some(now);
+        }
+        if t.state == TabState::Discarded {
+            return None;
+        }
+        t.state = TabState::Discarded;
+        Some(Action::Discard(id))
+    }
+
+    /// Where to go when the active saved tab is put to sleep: the top one-time tab.
+    pub fn fallback(&self, except: TabId) -> Option<TabId> {
+        self.tabs.iter().find(|t| !t.pinned && t.id != except).map(|t| t.id)
+    }
+
+    /// Closes every one-time tab (below the divider). They can be reopened like closed tabs.
+    /// Returns the closed ids; if the active tab was one of them there is no active tab.
+    pub fn clear_temporary(&mut self) -> Vec<TabId> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < self.tabs.len() {
+            if self.tabs[i].pinned {
+                i += 1;
+                continue;
+            }
+            let tab = self.tabs.remove(i);
+            out.push(tab.id);
+            self.closed.push((i, tab));
+        }
+        while self.closed.len() > MAX_CLOSED {
+            self.closed.remove(0);
+        }
+        if self.active.is_some_and(|a| out.contains(&a)) {
+            self.active = None;
+        }
+        out
+    }
+
     pub fn set_audible(&mut self, id: TabId, audible: bool, now: u64) {
         self.set_protect(id, now, |t| &mut t.audible, audible);
     }
 
     pub fn set_form_dirty(&mut self, id: TabId, dirty: bool, now: u64) {
         self.set_protect(id, now, |t| &mut t.form_dirty, dirty);
+    }
+
+    pub fn set_downloading(&mut self, id: TabId, on: bool, now: u64) {
+        self.set_protect(id, now, |t| &mut t.downloading, on);
     }
 
     /// When a protection ends on a hidden tab, its idle clock starts over.
@@ -215,7 +274,7 @@ impl Tabs {
         let active = self.active;
         let mut out = Vec::new();
         for t in &mut self.tabs {
-            if Some(t.id) == active || t.pinned || t.audible || t.form_dirty {
+            if Some(t.id) == active || t.audible || t.form_dirty || t.downloading {
                 continue;
             }
             let Some(since) = t.hidden_since else { continue };

@@ -6,6 +6,7 @@ export component IconButton inherits Rectangle {
     in property <bool> enabled: true;
     in property <length> box: 30px * Theme.density;
     callback clicked();
+    out property <bool> hovered: ta.has-hover;
     width: box;
     height: box;
     border-radius: Theme.radius;
@@ -44,6 +45,36 @@ export component Hole {
     changed hh => { report(); }
 }
 
+// A full-width "+ 새 탭" row (side bars, and under the divider in the tab list).
+component NewTabRow inherits Rectangle {
+    border-radius: Theme.radius;
+    background: nta.pressed ? Theme.s3 : nta.has-hover ? Theme.s2 : transparent;
+    nta := TouchArea {
+        clicked => { Bridge.new-tab(); }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        spacing: 8px;
+        Path {
+            width: 18px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: Icons.plus;
+            stroke: Theme.text2;
+            stroke-width: 1.8px;
+            fill: transparent;
+        }
+        Text {
+            vertical-alignment: center;
+            text: "새 탭";
+            color: Theme.text2;
+            font-size: Theme.font-size;
+        }
+    }
+}
+
 component TabItem inherits Rectangle {
     in property <TabData> tab;
     in property <bool> vertical;
@@ -51,8 +82,15 @@ component TabItem inherits Rectangle {
     callback drag(length);
     callback drop(length);
     property <bool> dragging;
+    property <bool> x-hover;
+    // pointer position in window coordinates when pressed. The item itself moves while
+    // dragged, so its own mouse-x/y would feed the move back into the distance (jitter).
+    property <length> press-at;
     border-radius: Theme.radius;
-    background: active ? Theme.s3 : ta.has-hover ? Theme.s2 : transparent;
+    background: active ? Theme.s3 : ta.has-hover || x-hover ? Theme.s2 : transparent;
+    function moved-by() -> length {
+        return (vertical ? ta.absolute-position.y + ta.mouse-y : ta.absolute-position.x + ta.mouse-x) - root.press-at;
+    }
     ta := TouchArea {
         mouse-cursor: default;
         pointer-event(e) => {
@@ -65,23 +103,30 @@ component TabItem inherits Rectangle {
                 Overlay.tab-menu-y = root.absolute-position.y + self.mouse-y;
                 Overlay.menu-open = false;
             } else if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                Bridge.activate-tab(tab.id);
+                root.press-at = vertical ? self.absolute-position.y + self.mouse-y : self.absolute-position.x + self.mouse-x;
             } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && root.dragging {
                 root.dragging = false;
-                root.drop(vertical ? self.mouse-y - self.pressed-y : self.mouse-x - self.pressed-x);
+                root.drop(root.moved-by());
+            } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                // on release, not press: showing the page moves keyboard focus into it, which
+                // must not happen in the middle of a drag
+                Bridge.activate-tab(tab.id);
+            } else if e.kind == PointerEventKind.cancel && root.dragging {
+                root.dragging = false;
+                root.drop(0);
             }
         }
         moved => {
             if self.pressed && self.enabled {
-                root.dragging = abs(vertical ? self.mouse-y - self.pressed-y : self.mouse-x - self.pressed-x) > 6px || root.dragging;
+                root.dragging = abs(root.moved-by()) > 6px || root.dragging;
                 if root.dragging {
-                    root.drag(vertical ? self.mouse-y - self.pressed-y : self.mouse-x - self.pressed-x);
+                    root.drag(root.moved-by());
                 }
             }
         }
     }
-    // pinned marker
-    if tab.pinned: Rectangle {
+    // pinned marker (the side list shows saved tabs in their own section instead)
+    if tab.pinned && !vertical: Rectangle {
         x: 0;
         y: (parent.height - self.height) / 2;
         width: 2px;
@@ -136,34 +181,115 @@ component TabItem inherits Rectangle {
             stroke-width: 1.8px;
             fill: transparent;
         }
-        if !tab.pinned && (ta.has-hover || active): IconButton {
+        // Always there (hidden until hover) so moving onto it does not take it away: the tab's
+        // own hover turns off while the pointer is over the button.
+        // on a saved Space tab the X puts the page to sleep; the tab stays
+        if !tab.pinned || vertical: xb := IconButton {
             y: (parent.height - self.height) / 2;
             box: 22px;
             icon: Icons.close;
+            opacity: ta.has-hover || self.hovered || active ? 1 : 0;
+            changed hovered => { root.x-hover = self.hovered; }
             clicked => { Bridge.close-tab(tab.id); }
         }
     }
 }
 
+// Side list: "Space" (saved tabs, kept across restarts) / divider with "↓ 탭 정리" /
+// "+ 새 탭" / one-time tabs. Dragging a tab across the divider saves or unsaves it.
+// Top strip: one row, saved tabs first with a small marker.
 export component TabStrip inherits Rectangle {
     in property <bool> vertical;
-    // horizontal only: "+" right after the last tab
+    // "+" after the last tab (top) or the "+ 새 탭" row under the divider (side)
     in property <bool> plus;
     property <int> n: Bridge.tabs.length;
+    property <int> np: Bridge.pinned-count;
     property <length> plus-w: plus && !vertical ? 34px : 0px;
     property <length> tw: vertical ? self.width : clamp((self.width - plus-w) / max(n, 1), 72px, 240px);
     property <length> th: vertical ? 36px * Theme.density : self.height;
+    // side list sections
+    property <length> head-h: 26px;
+    property <length> space-h: np == 0 ? th : np * th;
+    property <length> div-h: 30px;
+    property <length> plus-h: plus ? th : 0px;
+    property <length> temp-y: head-h + space-h + div-h + plus-h;
     property <int> drag-id: -1;
     property <length> drag-d;
+    pure function row-y(i: int) -> length {
+        return i < np ? head-h + i * th : temp-y + (i - np) * th;
+    }
     clip: true;
     Flickable {
         content-width: vertical ? root.width : max(root.width, n * tw + plus-w);
-        content-height: vertical ? max(root.height, n * th) : root.height;
+        content-height: vertical ? max(root.height, temp-y + (n - np) * th) : root.height;
+        if vertical: Text {
+            x: 10px;
+            y: 0;
+            height: head-h;
+            vertical-alignment: center;
+            text: "Space";
+            color: Theme.text3;
+            font-size: Theme.font-size - 1px;
+            font-weight: 600;
+        }
+        // empty Space: where to drop a tab to keep it
+        if vertical && np == 0: Rectangle {
+            x: 4px;
+            y: head-h + 2px;
+            width: root.width - 8px;
+            height: th - 6px;
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: Theme.border;
+            Text {
+                text: "탭을 여기로 끌어 저장";
+                color: Theme.text3;
+                font-size: Theme.font-size - 1px;
+            }
+        }
+        // the divider
+        if vertical: Rectangle {
+            x: 0;
+            y: head-h + space-h;
+            width: root.width;
+            height: div-h;
+            Rectangle {
+                x: 6px;
+                y: (parent.height - self.height) / 2;
+                width: parent.width - 12px - (n > np ? clear.width + 6px : 0px);
+                height: 1px;
+                background: Theme.border;
+            }
+            clear := Rectangle {
+                visible: n > np;
+                x: parent.width - self.width - 4px;
+                y: (parent.height - self.height) / 2;
+                width: clear-t.preferred-width + 14px;
+                height: 22px;
+                border-radius: Theme.radius;
+                background: cta.pressed ? Theme.s3 : cta.has-hover ? Theme.s2 : transparent;
+                clear-t := Text {
+                    text: "↓ 탭 정리";
+                    color: cta.has-hover ? Theme.text2 : Theme.text3;
+                    font-size: Theme.font-size - 1px;
+                }
+                cta := TouchArea {
+                    enabled: n > np;
+                    clicked => { Bridge.menu("clear-temp"); }
+                }
+            }
+        }
+        if vertical && plus: NewTabRow {
+            x: 0;
+            y: head-h + space-h + div-h;
+            width: root.width;
+            height: th - 2px;
+        }
         for t[i] in Bridge.tabs: TabItem {
             tab: t;
             vertical: root.vertical;
             x: vertical ? 0 : i * tw + (t.id == drag-id ? drag-d : 0);
-            y: vertical ? i * th + (t.id == drag-id ? drag-d : 0) : 0;
+            y: vertical ? root.row-y(i) + (t.id == drag-id ? drag-d : 0) : 0;
             width: vertical ? tw : tw - 4px;
             height: vertical ? th - 2px : th;
             z: t.id == drag-id ? 1 : 0;
@@ -174,7 +300,16 @@ export component TabStrip inherits Rectangle {
             drop(d) => {
                 root.drag-id = -1;
                 root.drag-d = 0;
-                Bridge.move-tab(t.id, max(0, min(n - 1, round((i * (vertical ? th : tw) + d) / (vertical ? th : tw)))));
+                if !vertical {
+                    Bridge.move-tab(t.id, max(0, min(n - 1, round((i * tw + d) / tw))));
+                } else {
+                    // which side of the divider the tab's middle landed on
+                    if root.row-y(i) + d + th / 2 < head-h + space-h + div-h / 2 {
+                        Bridge.place-tab(t.id, max(0, round((root.row-y(i) + d - head-h) / th)), true);
+                    } else {
+                        Bridge.place-tab(t.id, max(0, round((root.row-y(i) + d - temp-y) / th)), false);
+                    }
+                }
             }
         }
         if plus && !vertical: IconButton {
@@ -186,91 +321,37 @@ export component TabStrip inherits Rectangle {
     }
 }
 
+// Shows the page address; a click opens the center search bar (where typing happens).
 export component AddressBox inherits Rectangle {
     border-radius: Theme.radius;
-    background: ti.has-focus ? Theme.bg : ta.has-hover ? Theme.s3 : Theme.s2;
-    border-width: 1px;
-    border-color: ti.has-focus ? Theme.focus : transparent;
-    property <int> focus-req: Overlay.focus-address;
-    changed focus-req => {
-        ti.focus();
-        ti.select-all();
-    }
-    function report() {
-        Overlay.addr-x = self.absolute-position.x;
-        Overlay.addr-y = self.absolute-position.y + self.height + 4px;
-        Overlay.addr-w = self.width;
-    }
-    init => { report(); }
-    changed width => { report(); }
-    changed absolute-position => { report(); }
+    background: ta.pressed ? Theme.s3 : ta.has-hover ? Theme.s3 : Theme.s2;
     ta := TouchArea {
-        mouse-cursor: text;
-        clicked => { ti.focus(); }
+        mouse-cursor: pointer;
+        clicked => { Bridge.menu("address"); }
     }
-    ti := TextInput {
-        x: 10px;
-        width: parent.width - 20px;
-        height: parent.height;
-        vertical-alignment: center;
-        single-line: true;
-        color: Theme.text;
-        selection-background-color: Theme.s3;
-        font-size: Theme.font-size;
-        text <=> Bridge.address;
-        edited => {
-            Overlay.sugg-index = -1;
-            Overlay.sugg-open = true;
-            Bridge.typing(self.text);
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Path {
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: Icons.search;
+            stroke: Theme.text3;
+            stroke-width: 2px;
+            fill: transparent;
         }
-        accepted => {
-            Overlay.sugg-open = false;
-            Bridge.submit(Overlay.sugg-index >= 0 && Overlay.sugg-index < Bridge.suggestions.length ? Bridge.suggestions[Overlay.sugg-index].url : self.text);
+        Text {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+            text: Bridge.address == "" ? "검색하거나 주소 입력" : Bridge.address;
+            color: Bridge.address == "" ? Theme.text3 : Theme.text2;
+            font-size: Theme.font-size;
         }
-        changed has-focus => {
-            Bridge.address-focused = self.has-focus;
-            Bridge.address-focus(self.has-focus);
-            if self.has-focus {
-                self.select-all();
-            } else {
-                Overlay.sugg-open = false;
-            }
-        }
-        key-pressed(e) => {
-            if e.text == Key.DownArrow && Overlay.sugg-open {
-                Overlay.sugg-index = min(Bridge.suggestions.length - 1, Overlay.sugg-index + 1);
-                return accept;
-            }
-            if e.text == Key.UpArrow && Overlay.sugg-open {
-                Overlay.sugg-index = max(-1, Overlay.sugg-index - 1);
-                return accept;
-            }
-            if e.text == Key.Escape {
-                if Overlay.sugg-open {
-                    Overlay.sugg-open = false;
-                } else {
-                    Bridge.address-focus(false);
-                }
-                return accept;
-            }
-            reject
-        }
-    }
-    // First click on an unfocused box selects the whole address (like other browsers);
-    // later clicks place the cursor.
-    if !ti.has-focus: TouchArea {
-        mouse-cursor: text;
-        clicked => {
-            ti.focus();
-            ti.select-all();
-        }
-    }
-    if ti.text == "" && !ti.has-focus: Text {
-        x: 10px;
-        vertical-alignment: center;
-        text: "주소 또는 검색어";
-        color: Theme.text3;
-        font-size: Theme.font-size;
     }
 }
 
@@ -285,11 +366,13 @@ component Part inherits Rectangle {
     property <bool> wide-new: kind == 5 && wide && side;
     property <bool> grows: kind == 0 || kind == 1 || kind == 7 || wide-new;
     property <bool> tall: side && (kind == 0 || kind == 7);
+    // the downloads button takes no room until something was downloaded
+    property <bool> gone: kind == 9 && Bridge.downloads.length == 0;
     horizontal-stretch: grows ? 1 : 0;
     vertical-stretch: tall ? 1 : 0;
-    min-width: kind == 0 ? (side ? 40px : 100px) : kind == 1 ? (side ? 60px : 160px) : kind == 7 ? 0px : wide-new ? 60px : btn;
-    max-width: grows ? 100000px : btn;
-    min-height: kind == 0 ? (side ? 60px : 24px) : kind == 1 ? 34px * Theme.density : kind == 7 ? 0px : wide-new ? 34px * Theme.density : btn;
+    min-width: gone ? 0px : kind == 0 ? (side ? 40px : 100px) : kind == 1 ? (side ? 60px : 160px) : kind == 7 ? 0px : wide-new ? 60px : btn;
+    max-width: gone ? 0px : grows ? 100000px : btn;
+    min-height: gone ? 0px : kind == 0 ? (side ? 60px : 24px) : kind == 1 ? 34px * Theme.density : kind == 7 ? 0px : wide-new ? 34px * Theme.density : btn;
     max-height: tall || !side ? 100000px : self.min-height;
     if kind == 0: TabStrip {
         width: parent.width;
@@ -330,38 +413,43 @@ component Part inherits Rectangle {
         icon: Icons.plus;
         clicked => { Bridge.new-tab(); }
     }
-    if wide-new: Rectangle {
-        border-radius: Theme.radius;
-        background: nta.pressed ? Theme.s3 : nta.has-hover ? Theme.s2 : transparent;
-        nta := TouchArea {
-            clicked => { Bridge.new-tab(); }
-        }
-        HorizontalLayout {
-            padding-left: 10px;
-            spacing: 8px;
-            Path {
-                width: 18px;
-                height: 14px;
-                y: (parent.height - self.height) / 2;
-                viewbox-width: 24;
-                viewbox-height: 24;
-                commands: Icons.plus;
-                stroke: Theme.text2;
-                stroke-width: 1.8px;
-                fill: transparent;
-            }
-            Text {
-                vertical-alignment: center;
-                text: "새 탭";
-                color: Theme.text2;
-                font-size: Theme.font-size;
-            }
-        }
+    if wide-new: NewTabRow {
+        width: parent.width;
+        height: parent.height;
     }
     if kind == 6: IconButton {
         y: (parent.height - self.height) / 2;
         icon: Icons.panels;
         clicked => { Bridge.panels(); }
+    }
+    if kind == 9 && !gone: IconButton {
+        y: (parent.height - self.height) / 2;
+        icon: Icons.download;
+        clicked => {
+            Overlay.dl-x = self.absolute-position.x + self.width;
+            Overlay.dl-y = self.absolute-position.y + self.height + 4px;
+            Overlay.menu-open = false;
+            Overlay.dl-open = !Overlay.dl-open;
+            if Overlay.dl-open {
+                Bridge.download("panel", 0);
+            }
+        }
+        // overall progress while something is downloading
+        if Bridge.dl-active > 0: Rectangle {
+            x: 6px;
+            y: parent.height - 5px;
+            width: parent.width - 12px;
+            height: 2px;
+            border-radius: 1px;
+            background: Theme.s3;
+            Rectangle {
+                x: 0;
+                width: Bridge.dl-progress < 0 ? parent.width : parent.width * Bridge.dl-progress;
+                height: parent.height;
+                border-radius: 1px;
+                background: Bridge.dl-progress < 0 ? Theme.text3 : Theme.text;
+            }
+        }
     }
     if kind == 8: IconButton {
         y: (parent.height - self.height) / 2;
@@ -370,6 +458,7 @@ component Part inherits Rectangle {
             Overlay.menu-x = self.absolute-position.x + self.width;
             Overlay.menu-y = self.absolute-position.y + self.height + 4px;
             Overlay.tab-menu-id = -1;
+            Overlay.dl-open = false;
             Overlay.menu-open = !Overlay.menu-open;
         }
     }
@@ -398,6 +487,7 @@ export component BarBody inherits Rectangle {
             for k in r.items: Part {
                 kind: k;
                 side: true;
+                plus: r.tabs-plus;
                 wide: r.items.length == 1;
             }
         }
@@ -520,13 +610,31 @@ export component AutoBar inherits Rectangle {
     // a side panel floats inside the page area like a small window
     property <length> inset: vertical ? 6px : 0px;
     // stays out while the mouse is on it, while typing in its address box, or a menu is open
-    property <bool> shown: strip.has-hover || panel-ta.has-hover
+    // The page window sits between the edge strip and a side panel (the inset gap), so the gap
+    // is cut out of the page too and counts as "on the panel". A short grace period keeps the
+    // panel out when the pointer slips off it for a moment (hover also drops while the pointer
+    // is over a button inside it).
+    property <bool> hovering: strip.has-hover || gap.has-hover || panel-ta.has-hover;
+    property <bool> keep;
+    changed hovering => { if hovering { keep = true; } }
+    Timer {
+        interval: 350ms;
+        running: keep && !hovering;
+        triggered => {
+            keep = false;
+            // the pointer was on the panel and left: the open-at-start peek is over
+            Overlay.peek-tabs = false;
+        }
+    }
+    property <bool> shown: hovering || keep || (vertical && Overlay.peek-tabs)
         || (data.has-address && Bridge.address-focused) || Overlay.menu-open || Overlay.tab-menu-id >= 0
 ;
     property <length> px: edge == 2 ? area-x + inset : edge == 3 ? area-x + area-w - s - inset : area-x;
     property <length> py: edge == 0 ? area-y : edge == 1 ? area-y + area-h - s : area-y + inset;
     property <length> pw: vertical ? s : area-w;
     property <length> ph: vertical ? area-h - 2 * inset : s;
+    // panel plus the gap to the window edge
+    property <length> gx: edge == 2 ? area-x : px;
     x: 0;
     y: 0;
     width: win-w;
@@ -538,14 +646,28 @@ export component AutoBar inherits Rectangle {
         width: vertical ? gutter : area-w;
         height: vertical ? area-h : gutter;
     }
+    gap := TouchArea {
+        enabled: root.shown && root.vertical;
+        x: edge == 2 ? area-x : px + pw;
+        y: area-y;
+        width: inset;
+        height: area-h;
+    }
+    // The page window is cut only where the panel is right now, so while it slides there is
+    // no blank strip ahead of it and on the way out the page does not cover it at once.
+    property <length> cut-l: edge == 2 ? gx : edge == 3 ? max(panel.x, px) : px;
+    property <length> cut-r: edge == 2 ? min(panel.x + pw, px + pw) : edge == 3 ? px + pw + inset : px + pw;
+    property <length> cut-t: edge == 1 ? max(panel.y, py) : vertical ? area-y : py;
+    property <length> cut-b: edge == 0 ? min(panel.y + ph, py + ph) : vertical ? area-y + area-h : py + ph;
     Hole {
         name: "auto" + edge;
-        on: root.shown;
-        hx: px;
-        hy: py;
-        hw: pw;
-        hh: ph;
+        on: panel.visible && cut-r > cut-l && cut-b > cut-t;
+        hx: cut-l;
+        hy: cut-t;
+        hw: max(0px, cut-r - cut-l);
+        hh: max(0px, cut-b - cut-t);
     }
+    // slides in and out (Theme.anim: 0 when animations are off in settings)
     panel := Rectangle {
         x: px + (shown ? 0 : edge == 2 ? -s - 2 * inset : edge == 3 ? s + 2 * inset : 0);
         y: py + (shown ? 0 : edge == 0 ? -s : edge == 1 ? s : 0);

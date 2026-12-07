@@ -1,9 +1,9 @@
 import { Theme, Icons } from "theme.slint";
-import { Bridge, Overlay, TabData, BarData, SuggestData } from "bridge.slint";
+import { Bridge, Overlay, TabData, BarData, SuggestData, DownloadData } from "bridge.slint";
 import { BarView, AutoBar, Hole, IconButton } from "parts.slint";
-import { AboutSlint } from "std-widgets.slint";
+import { AboutSlint, ScrollView } from "std-widgets.slint";
 
-export { Theme, Bridge, Overlay, TabData, BarData, SuggestData }
+export { Theme, Bridge, Overlay, TabData, BarData, SuggestData, DownloadData }
 
 component MenuRow inherits Rectangle {
     in property <string> label;
@@ -42,6 +42,108 @@ component Popup inherits Rectangle {
     border-color: Theme.border;
     drop-shadow-blur: 16px;
     drop-shadow-color: #00000090;
+}
+
+component SmallButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> filled;
+    callback clicked();
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    background: ta.pressed ? Theme.s3 : ta.has-hover ? Theme.s3 : transparent;
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    Path {
+        width: 15px;
+        height: 15px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.icon;
+        stroke: ta.has-hover ? Theme.text : Theme.text2;
+        stroke-width: 1.8px;
+        stroke-line-cap: round;
+        fill: filled ? (ta.has-hover ? Theme.text : Theme.text2) : transparent;
+    }
+}
+
+component DownloadRow inherits Rectangle {
+    in property <DownloadData> d;
+    property <bool> active: d.state == 0 || d.state == 1;
+    height: 54px;
+    border-radius: 6px;
+    background: d.state == 2 && ta.has-hover ? Theme.s3 : transparent;
+    ta := TouchArea {
+        mouse-cursor: d.state == 2 ? pointer : default;
+        clicked => {
+            if d.state == 2 {
+                Bridge.download("open", d.id);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 10px;
+        Rectangle {
+            width: 34px;
+            height: 34px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 6px;
+            background: Theme.s3;
+            Text {
+                text: d.badge;
+                color: d.state == 2 || active ? Theme.text2 : Theme.text3;
+                font-size: 10px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: d.name;
+                overflow: elide;
+                color: d.state == 2 || active ? Theme.text : Theme.text3;
+                font-size: Theme.font-size;
+            }
+            if active: Rectangle {
+                height: 3px;
+                border-radius: 2px;
+                background: Theme.s3;
+                Rectangle {
+                    x: 0;
+                    width: d.progress < 0 ? parent.width * 0.3 : parent.width * d.progress;
+                    height: parent.height;
+                    border-radius: 2px;
+                    background: d.state == 1 ? Theme.text3 : Theme.text;
+                }
+            }
+            Text {
+                text: d.status;
+                overflow: elide;
+                color: d.state == 3 ? Theme.danger : Theme.text3;
+                font-size: Theme.small;
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 2px;
+            if d.state == 0: SmallButton { y: 13px; icon: Icons.pause; clicked => { Bridge.download("pause", d.id); } }
+            if d.state == 1: SmallButton { y: 13px; icon: Icons.play; filled: true; clicked => { Bridge.download("resume", d.id); } }
+            if d.state == 2: SmallButton { y: 13px; icon: Icons.folder; clicked => { Bridge.download("folder", d.id); } }
+            if d.state == 3 || d.state == 4: SmallButton { y: 13px; icon: Icons.retry; clicked => { Bridge.download("retry", d.id); } }
+            SmallButton {
+                y: 13px;
+                icon: Icons.close;
+                clicked => { Bridge.download(active ? "cancel" : "remove", d.id); }
+            }
+        }
+    }
 }
 
 export component MainWindow inherits Window {
@@ -193,64 +295,163 @@ export component MainWindow inherits Window {
     }
 
     // Click anywhere outside an open menu closes it.
-    if Overlay.menu-open || Overlay.about-open || Overlay.tab-menu-id >= 0 || (Overlay.sugg-open && Bridge.suggestions.length > 0): TouchArea {
+    if Overlay.menu-open || Overlay.about-open || Overlay.dl-open || Overlay.tab-menu-id >= 0 || Overlay.cmd-open: TouchArea {
         clicked => {
             Overlay.menu-open = false;
+            Overlay.dl-open = false;
             Overlay.about-open = false;
             Overlay.tab-menu-id = -1;
-            Overlay.sugg-open = false;
+            if Overlay.cmd-open {
+                Overlay.cmd-open = false;
+                Bridge.address-focus(false);
+            }
         }
     }
 
-    // Address suggestions
-    property <bool> sugg-shown: Overlay.sugg-open && Bridge.address-focused && Bridge.suggestions.length > 0;
-    property <length> sugg-h: Bridge.suggestions.length * 34px + 8px;
-    property <length> sugg-w: min(root.width - 8px, max(Overlay.addr-w, 480px));
-    property <length> sugg-x: max(4px, min(Overlay.addr-x, root.width - sugg-w - 4px));
+    // Center search bar: appears over the page for a new tab, Ctrl+L or a click on the
+    // address, and goes away when accepted, on Esc or a click elsewhere.
+    property <int> cmd-rows: min(Bridge.suggestions.length, 8);
+    property <length> cmd-w: min(640px, cw - 32px);
+    property <length> cmd-x: cx + (cw - cmd-w) / 2;
+    property <length> cmd-y: cy + max(24px, ch * 0.2);
+    property <length> cmd-h: 52px + (cmd-rows > 0 ? cmd-rows * 38px + 9px : 0px);
     Hole {
-        name: "suggest";
-        on: sugg-shown;
-        hx: sugg-x;
-        hy: Overlay.addr-y;
-        hw: sugg-w;
-        hh: sugg-h;
+        name: "cmd";
+        on: Overlay.cmd-open;
+        hx: cmd-x;
+        hy: cmd-y;
+        hw: cmd-w;
+        hh: cmd-h;
     }
-    if sugg-shown: Popup {
-        x: sugg-x;
-        y: Overlay.addr-y;
-        width: sugg-w;
-        height: sugg-h;
+    if Overlay.cmd-open: Popup {
+        x: cmd-x;
+        y: cmd-y;
+        width: cmd-w;
+        height: cmd-h;
+        border-color: Theme.focus;
+        function close() {
+            Overlay.cmd-open = false;
+            Bridge.address-focus(false);
+        }
+        function go(text: string) {
+            Overlay.cmd-open = false;
+            Bridge.command(text, Overlay.cmd-new);
+        }
         VerticalLayout {
             padding: 4px;
-            for s[i] in Bridge.suggestions: Rectangle {
-                height: 34px;
-                border-radius: 6px;
-                background: i == Overlay.sugg-index || sta.has-hover ? Theme.s3 : transparent;
-                sta := TouchArea {
-                    clicked => {
-                        Overlay.sugg-open = false;
-                        Bridge.submit(s.url);
+            HorizontalLayout {
+                height: 44px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+                Path {
+                    width: 18px;
+                    height: 18px;
+                    y: (parent.height - self.height) / 2;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: Icons.search;
+                    stroke: Theme.text2;
+                    stroke-width: 2px;
+                    fill: transparent;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    cti := TextInput {
+                        width: parent.width;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        single-line: true;
+                        color: Theme.text;
+                        selection-background-color: Theme.s3;
+                        font-size: Theme.font-size + 3px;
+                        text <=> Overlay.cmd-text;
+                        init => {
+                            self.focus();
+                            self.select-all();
+                        }
+                        edited => {
+                            Overlay.sugg-index = -1;
+                            Bridge.typing(self.text);
+                        }
+                        // inline autocomplete arrives after the typing round trip; only applied
+                        // while the text is still what it was made for
+                        property <int> fill-seq: Bridge.completion-seq;
+                        changed fill-seq => {
+                            if Bridge.completion != "" && self.text == Bridge.completion-for {
+                                self.text = Bridge.completion;
+                                self.set-selection-offsets(Bridge.completion-from, Bridge.completion-to);
+                            }
+                        }
+                        accepted => {
+                            go(Overlay.sugg-index >= 0 && Overlay.sugg-index < Bridge.suggestions.length ? Bridge.suggestions[Overlay.sugg-index].url : self.text);
+                        }
+                        changed has-focus => {
+                            Bridge.address-focused = self.has-focus;
+                            if !self.has-focus && Overlay.cmd-open {
+                                close();
+                            }
+                        }
+                        key-pressed(e) => {
+                            if e.text == Key.DownArrow {
+                                Overlay.sugg-index = min(cmd-rows - 1, Overlay.sugg-index + 1);
+                                return accept;
+                            }
+                            if e.text == Key.UpArrow {
+                                Overlay.sugg-index = max(-1, Overlay.sugg-index - 1);
+                                return accept;
+                            }
+                            if e.text == Key.Escape {
+                                close();
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
+                    if cti.text == "": Text {
+                        x: 0;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: Overlay.cmd-new ? "검색하거나 주소 입력 — 새 탭" : "검색하거나 주소 입력";
+                        color: Theme.text3;
+                        font-size: Theme.font-size + 3px;
                     }
                 }
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    spacing: 10px;
-                    Text {
-                        vertical-alignment: center;
-                        overflow: elide;
-                        max-width: 300px;
-                        text: s.title == "" ? s.url : s.title;
-                        color: Theme.text;
-                        font-size: Theme.font-size;
+            }
+            if cmd-rows > 0: Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+            if cmd-rows > 0: VerticalLayout {
+                padding-top: 4px;
+                for s[i] in Bridge.suggestions: Rectangle {
+                    visible: i < cmd-rows;
+                    height: i < cmd-rows ? 38px : 0px;
+                    border-radius: 6px;
+                    background: i == Overlay.sugg-index || sta.has-hover ? Theme.s3 : transparent;
+                    sta := TouchArea {
+                        clicked => { go(s.url); }
                     }
-                    Text {
-                        horizontal-stretch: 1;
-                        vertical-alignment: center;
-                        overflow: elide;
-                        text: s.url;
-                        color: Theme.text3;
-                        font-size: Theme.small;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 10px;
+                        Text {
+                            vertical-alignment: center;
+                            overflow: elide;
+                            max-width: cmd-w * 0.55;
+                            text: s.title == "" ? s.url : s.title;
+                            color: Theme.text;
+                            font-size: Theme.font-size;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            text: s.url;
+                            color: Theme.text3;
+                            font-size: Theme.small;
+                        }
                     }
                 }
             }
@@ -259,7 +460,7 @@ export component MainWindow inherits Window {
 
     // Main menu
     property <length> menu-w: 240px;
-    property <length> menu-h: 10 * 30px + 3 * 9px + 8px;
+    property <length> menu-h: 11 * 30px + 3 * 9px + 8px;
     property <length> menu-left: max(4px, Overlay.menu-x - menu-w);
     Hole {
         name: "menu";
@@ -279,6 +480,7 @@ export component MainWindow inherits Window {
             MenuRow { label: "새 탭"; keys: "Ctrl+T"; clicked => { Overlay.menu-open = false; Bridge.menu("newtab"); } }
             MenuRow { label: "닫은 탭 다시 열기"; keys: "Ctrl+Shift+T"; clicked => { Overlay.menu-open = false; Bridge.menu("reopen"); } }
             Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.border; } }
+            MenuRow { label: "다운로드"; keys: "Ctrl+J"; clicked => { Overlay.menu-open = false; Bridge.menu("downloads"); } }
             MenuRow { label: "찾기"; keys: "Ctrl+F"; clicked => { Overlay.menu-open = false; Bridge.menu("find"); } }
             MenuRow { label: "개발자 도구"; keys: "F12"; clicked => { Overlay.menu-open = false; Bridge.menu("devtools"); } }
             Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.border; } }
@@ -294,8 +496,8 @@ export component MainWindow inherits Window {
 
     // Tab context menu
     property <length> tmenu-w: 200px;
-    property <length> tmenu-h: 3 * 30px + 8px;
     property <bool> tmenu-pinned: Overlay.tab-menu-pinned;
+    property <length> tmenu-h: (tmenu-pinned ? 4 : 3) * 30px + 8px;
     Hole {
         name: "tabmenu";
         on: Overlay.tab-menu-id >= 0;
@@ -312,7 +514,7 @@ export component MainWindow inherits Window {
         VerticalLayout {
             padding: 4px;
             MenuRow {
-                label: tmenu-pinned ? "고정 해제" : "탭 고정";
+                label: tmenu-pinned ? "Space에서 빼기" : "Space에 저장";
                 clicked => {
                     Bridge.pin-tab(Overlay.tab-menu-id, !tmenu-pinned);
                     Overlay.tab-menu-id = -1;
@@ -327,11 +529,94 @@ export component MainWindow inherits Window {
                 }
             }
             MenuRow {
-                label: "탭 닫기";
+                label: tmenu-pinned ? "잠재우기" : "탭 닫기";
                 keys: "Ctrl+W";
                 clicked => {
                     Bridge.close-tab(Overlay.tab-menu-id);
                     Overlay.tab-menu-id = -1;
+                }
+            }
+            if tmenu-pinned: MenuRow {
+                label: "Space에서 삭제";
+                clicked => {
+                    Bridge.remove-tab(Overlay.tab-menu-id);
+                    Overlay.tab-menu-id = -1;
+                }
+            }
+        }
+    }
+
+    // Downloads panel
+    property <length> dl-w: 360px;
+    property <int> dl-rows: min(6, max(1, Bridge.downloads.length));
+    property <length> dl-h: 40px + dl-rows * 54px + 8px + 40px;
+    property <length> dl-left: max(4px, min(Overlay.dl-x - dl-w, root.width - dl-w - 4px));
+    property <length> dl-top: min(Overlay.dl-y, max(4px, root.height - dl-h - 4px));
+    Hole {
+        name: "downloads";
+        on: Overlay.dl-open;
+        hx: dl-left;
+        hy: dl-top;
+        hw: dl-w;
+        hh: dl-h;
+    }
+    if Overlay.dl-open: Popup {
+        x: dl-left;
+        y: dl-top;
+        width: dl-w;
+        height: dl-h;
+        TouchArea { }
+        VerticalLayout {
+            padding: 4px;
+            HorizontalLayout {
+                height: 36px;
+                padding-left: 10px;
+                padding-right: 2px;
+                Text {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: Bridge.dl-active > 0 ? "다운로드 · " + Bridge.dl-active + "개 받는 중" : "다운로드";
+                    color: Theme.text;
+                    font-size: Theme.font-size;
+                    font-weight: 600;
+                }
+                SmallButton {
+                    y: 4px;
+                    icon: Icons.close;
+                    clicked => { Overlay.dl-open = false; }
+                }
+            }
+            if Bridge.downloads.length == 0: Text {
+                height: 54px;
+                text: "다운로드한 파일이 없습니다";
+                color: Theme.text3;
+                font-size: Theme.font-size;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if Bridge.downloads.length > 0: ScrollView {
+                height: dl-rows * 54px;
+                content-height: Bridge.downloads.length * 54px;
+                content-width: self.visible-width;
+                for d[i] in Bridge.downloads: DownloadRow {
+                    y: i * 54px;
+                    width: parent.width;
+                    d: d;
+                }
+            }
+            Rectangle { height: 8px; Rectangle { y: 4px; height: 1px; background: Theme.border; } }
+            HorizontalLayout {
+                height: 32px;
+                spacing: 4px;
+                MenuRow {
+                    horizontal-stretch: 1;
+                    label: "다운로드 폴더 열기";
+                    clicked => { Bridge.download("dir", 0); }
+                }
+                MenuRow {
+                    width: 110px;
+                    label: "목록 비우기";
+                    clicked => { Bridge.download("clear", 0); }
                 }
             }
         }

@@ -13,6 +13,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_ME
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
+/// Engine start options (the same for every page: they belong to the shared environment).
+/// - wry's defaults: no mini menu / PDF toolbar popups, SmartScreen off.
+/// - Off: translate offers, Google/Microsoft "optimization hints" downloads, casting, feed
+///   suggestions, autofill server calls, background networking and component updates.
+/// - One renderer per site instead of per tab group: tabs of the same site share memory.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,msEdgeTranslate,OptimizationHints,OptimizationGuideModelDownloading,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions,AutofillServerCommunication --disable-background-networking --disable-component-update --process-per-site";
+
 /// Marks a tab as having unsaved form input, so it is never frozen or discarded.
 const DIRTY_JS: &str = include_str!("../inject/dirty.js");
 
@@ -70,6 +77,7 @@ fn shortcut(vk: u32) -> Option<Shortcut> {
         (false, false, false, 0x75) => Shortcut::FocusAddress, // F6
         (true, false, false, 0xBC) => Shortcut::Settings,      // Ctrl+,
         (true, false, true, _) if key == 'C' => Shortcut::Compact,
+        (true, false, false, _) if key == 'J' => Shortcut::Downloads,
         _ => return None,
     })
 }
@@ -100,7 +108,8 @@ impl Page {
                 NewWindowResponse::Deny
             })
             // Always on: every page of one profile must use the same environment options.
-            .with_browser_extensions_enabled(true);
+            .with_browser_extensions_enabled(true)
+            .with_additional_browser_args(BROWSER_ARGS);
         if let Some(env) = &engine.env {
             b = b.with_environment(env.clone());
         }
@@ -309,6 +318,7 @@ unsafe fn hook(view: &WebView, id: TabId) -> windows::core::Result<()> {
             &mut token,
         )?;
     }
+    super::downloads::hook(&wv, id)?;
     ctl.add_AcceleratorKeyPressed(
         &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };

@@ -79,3 +79,27 @@ impl History {
         rows.collect::<Result<Vec<_>, _>>().map_err(err)
     }
 }
+
+/// What the search bar fills in after `typed` (Chrome-style inline autocomplete): the first
+/// suggestion whose site (`youtube.com`) or address without `https://www.` starts with what was
+/// typed. Returns the whole text to show; the part after `typed` is shown selected.
+/// Nothing for searches (spaces), empty input, or when nothing longer matches.
+pub fn inline_completion(typed: &str, list: &[Suggestion]) -> Option<String> {
+    if typed.is_empty() || typed.contains(char::is_whitespace) {
+        return None;
+    }
+    let want = typed.to_lowercase();
+    for s in list {
+        let bare = s.url.split_once("://").map_or(s.url.as_str(), |(_, r)| r);
+        let bare = bare.strip_prefix("www.").unwrap_or(bare);
+        let host = bare.split(['/', '?', '#']).next().unwrap_or(bare);
+        let path = bare.trim_end_matches('/');
+        for cand in [host, path] {
+            let c = cand.to_lowercase();
+            if c.len() > want.len() && c.starts_with(&want) && cand.is_char_boundary(typed.len()) {
+                return Some(format!("{typed}{}", &cand[typed.len()..]));
+            }
+        }
+    }
+    None
+}

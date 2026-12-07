@@ -33,6 +33,10 @@ pub fn when_window_ready(w: slint::Weak<crate::MainWindow>, f: impl FnOnce(HWND)
     attempt(w, Box::new(f), 250);
 }
 
+pub fn is_minimized(h: HWND) -> bool {
+    unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(h).as_bool() }
+}
+
 /// Dark native title bar in the theme's background colour.
 pub fn style_title_bar(h: HWND, bg: (u8, u8, u8)) {
     unsafe {

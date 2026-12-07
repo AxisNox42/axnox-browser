@@ -18,8 +18,8 @@ fn settings_roundtrip() {
 fn defaults() {
     let s = Settings::default();
     assert_eq!(s.search.name, "Google");
-    assert_eq!((s.freeze_after_min, s.discard_after_min), (5, 30));
-    assert!(s.adblock && s.animations && s.restore_session);
+    assert_eq!((s.freeze_after_min, s.discard_after_min), (2, 30));
+    assert!(s.adblock && s.animations && !s.restore_session);
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn session_roundtrip() {
 fn policy_converts_minutes() {
     let s = Settings::default();
     let p = s.policy();
-    assert_eq!((p.freeze_after_s, p.discard_after_s), (300, 1800));
+    assert_eq!((p.freeze_after_s, p.discard_after_s), (120, 1800));
 }
 
 #[test]
@@ -107,4 +107,34 @@ fn save_creates_parent_dir() {
     let p = d.path().join("a").join("b.json");
     save_json(&p, &Settings::default()).unwrap();
     assert!(p.exists());
+}
+
+#[test]
+fn old_files_stop_reopening_one_time_tabs_once() {
+    let mut s: Settings = serde_json::from_str(r#"{"restore_session":true,"defaults_rev":1}"#).unwrap();
+    assert!(s.upgrade());
+    assert!(!s.restore_session);
+    // turned back on afterwards: stays on
+    s.restore_session = true;
+    assert!(!s.upgrade());
+    assert!(s.restore_session);
+}
+
+#[test]
+fn old_files_follow_new_freeze_default_once() {
+    // an old file with the old default moves to 2 minutes
+    let mut s: Settings = serde_json::from_str(r#"{"freeze_after_min":5}"#).unwrap();
+    assert_eq!(s.defaults_rev, 0);
+    assert!(s.upgrade());
+    assert_eq!((s.freeze_after_min, s.defaults_rev), (2, axnox_browser::store::DEFAULTS_REV));
+    // a value the user picked stays
+    let mut s: Settings = serde_json::from_str(r#"{"freeze_after_min":9}"#).unwrap();
+    assert!(s.upgrade());
+    assert_eq!(s.freeze_after_min, 9);
+    // already upgraded: the user may set 5 again and keep it
+    s.freeze_after_min = 5;
+    assert!(!s.upgrade());
+    assert_eq!(s.freeze_after_min, 5);
+    // a new install is current
+    assert!(!Settings::default().upgrade());
 }

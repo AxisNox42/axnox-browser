@@ -30,6 +30,7 @@ pub struct Settings {
     pub discard_after_min: u32,
     pub adblock: bool,
     pub animations: bool,
+    /// Reopen one-time tabs (below the divider) at start. Saved Space tabs always come back.
     pub restore_session: bool,
     /// Built-in layout when no pack `layout.json`: `"sidebar"` (default) or `"top"`.
     pub tab_layout: String,
@@ -37,25 +38,55 @@ pub struct Settings {
     pub compact: bool,
     /// Tab sidebar width chosen by dragging its edge (None: the layout's own size).
     pub sidebar_width: Option<u32>,
+    /// Where downloads are saved (None: the Windows Downloads folder).
+    pub download_dir: Option<String>,
+    /// Ask where to save each download.
+    pub download_ask: bool,
+    /// Which built-in defaults this file has seen (old files: 0). See [`Settings::upgrade`].
+    #[serde(default)]
+    pub defaults_rev: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             search: SearchEngine::google(),
-            freeze_after_min: 5,
+            freeze_after_min: 2,
             discard_after_min: 30,
             adblock: true,
             animations: true,
-            restore_session: true,
+            restore_session: false,
             tab_layout: "sidebar".into(),
             compact: false,
             sidebar_width: None,
+            download_dir: None,
+            download_ask: false,
+            defaults_rev: DEFAULTS_REV,
         }
     }
 }
 
+/// Bumped when a built-in default changes in a way old settings files should follow.
+pub const DEFAULTS_REV: u32 = 2;
+
 impl Settings {
+    /// Moves an old settings file to new defaults it never changed. True if anything changed.
+    /// rev 1 (0.2.0): hidden tabs freeze after 2 minutes instead of 5.
+    /// rev 2 (0.2.0): one-time tabs (below the divider) are not reopened at start.
+    pub fn upgrade(&mut self) -> bool {
+        if self.defaults_rev >= DEFAULTS_REV {
+            return false;
+        }
+        if self.defaults_rev < 1 && self.freeze_after_min == 5 {
+            self.freeze_after_min = 2;
+        }
+        if self.defaults_rev < 2 {
+            self.restore_session = false;
+        }
+        self.defaults_rev = DEFAULTS_REV;
+        true
+    }
+
     pub fn policy(&self) -> Policy {
         let freeze = self.freeze_after_min.max(1) as u64 * 60;
         Policy { freeze_after_s: freeze, discard_after_s: (self.discard_after_min as u64 * 60).max(freeze) }

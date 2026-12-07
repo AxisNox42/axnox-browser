@@ -73,16 +73,27 @@
         <input type="number" id="discard" min="1" max="1440"> 분 뒤</div>
       <div class="row"><div class="t">광고·추적 차단<small>uBlock Origin Lite 내장은 다음 버전에서 합니다. 지금은 켜도 아무 일도 하지 않습니다</small></div>
         <button class="toggle" id="adblock" aria-label="광고·추적 차단"></button></div>
-      <div class="row"><div class="t">움직임<small>막대 슬라이드 같은 짧은 애니메이션. 다시 시작할 때 적용됩니다</small></div>
-        <button class="toggle" id="animations" aria-label="움직임"></button></div>
+      <div class="row"><div class="t">애니메이션<small>떠 있는 탭 패널이 미끄러져 나오는 것 같은 짧은 움직임. 끄면 바로 나타납니다</small></div>
+        <button class="toggle" id="animations" aria-label="애니메이션"></button></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>다운로드</h2>
+    <div class="card">
+      <div class="row"><div class="t">저장 위치<small id="dlDir"></small></div>
+        <button class="btn sm" id="dlPick">바꾸기</button>
+        <button class="btn sm" id="dlReset">기본값으로</button></div>
+      <div class="row"><div class="t">저장할 때마다 위치 묻기<small>끄면 위 폴더에 바로 저장합니다</small></div>
+        <button class="toggle" id="dlAsk" aria-label="저장할 때마다 위치 묻기"></button></div>
     </div>
   </section>
 
   <section>
     <h2>시작</h2>
     <div class="card">
-      <div class="row"><div class="t">지난번 탭 다시 열기<small>열 때까지는 불러오지 않습니다</small></div>
-        <button class="toggle" id="restore" aria-label="지난번 탭 다시 열기"></button></div>
+      <div class="row"><div class="t">일회성 탭도 다시 열기<small>Space에 저장한 탭은 항상 다시 열립니다. 둘 다 누를 때까지는 불러오지 않습니다</small></div>
+        <button class="toggle" id="restore" aria-label="일회성 탭도 다시 열기"></button></div>
     </div>
   </section>
 

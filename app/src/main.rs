@@ -63,7 +63,10 @@ fn main() -> Result<(), slint::PlatformError> {
         Some(d) => d.join("WebView2"),
         None => local_data().map(|d| d.join("WebView2")).unwrap_or_else(|| data.join("WebView2")),
     };
-    let (settings, settings_warn): (Settings, _) = load_json(&data.join("settings.json"));
+    let (mut settings, settings_warn): (Settings, _) = load_json(&data.join("settings.json"));
+    if settings.upgrade() && data.join("settings.json").exists() {
+        let _ = axnox_browser::store::save_json(&data.join("settings.json"), &settings);
+    }
     let ui_cfg = load_ui(a.ui_dir.clone().or_else(pack_dir).as_deref(), std::env::var_os("AXNOX_UI_SAFE").is_some());
     PACK_WARNINGS.with(|w| *w.borrow_mut() = ui_cfg.warnings.clone());
 
@@ -95,17 +98,37 @@ fn main() -> Result<(), slint::PlatformError> {
     br.on_activate_tab(|id| push(Ev::ActivateTab(id as u64)));
     br.on_move_tab(|id, i| push(Ev::MoveTab(id as u64, i.max(0) as usize)));
     br.on_pin_tab(|id, on| push(Ev::PinTab(id as u64, on)));
+    br.on_place_tab(|id, i, pinned| push(Ev::PlaceTab(id as u64, i.max(0) as usize, pinned)));
+    br.on_remove_tab(|id| push(Ev::RemoveTab(id as u64)));
     br.on_submit(|t| push(Ev::Submit(t.to_string())));
+    br.on_command(|t, new| push(Ev::Command(t.to_string(), new)));
     br.on_typing(|t| push(Ev::Typing(t.to_string())));
     br.on_address_focus(|on| push(Ev::AddressFocus(on)));
     br.on_menu(|c| push(Ev::Menu(c.to_string())));
     br.on_panels(|| {});
     br.on_hole(|name, on, x, y, w, h| push(Ev::Hole(name.to_string(), on.then_some([x, y, w, h]))));
     br.on_side_resized(|w, floating| push(Ev::SideResized(w, floating)));
+    br.on_download(|cmd, id| push(Ev::DlCmd(cmd.to_string(), id.max(0) as u64)));
     ui.on_content_changed(|| push(Ev::ContentChanged));
     ui.on_dismiss_notice(|| push(Ev::DismissNotice));
 
     ui.show()?;
+    {
+        // minimize / restore: Windows sends a resize either way; ask the window which it is
+        use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
+        let w = ui.as_weak();
+        ui.window().on_winit_window_event(move |_, ev| {
+            if matches!(ev, WindowEvent::Focused(false)) {
+                push(Ev::ChromeBlur);
+            }
+            if matches!(ev, WindowEvent::Resized(_) | WindowEvent::Occluded(_)) {
+                if let Some(h) = w.upgrade().and_then(|ui| platform::main_hwnd(ui.window())) {
+                    push(Ev::Minimized(platform::is_minimized(h)));
+                }
+            }
+            EventResult::Propagate
+        });
+    }
 
     let engine = webview::Engine::new(web_data);
     let b = Rc::new(RefCell::new(Browser::new(
@@ -134,11 +157,11 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = w.upgrade() else { return };
             platform::style_title_bar(h, (bg.0, bg.1, bg.2));
             let mut bm = b2.borrow_mut();
-            let (session, warn) = if restore { load_session(&data.join("session.json")) } else { Default::default() };
+            let (session, warn) = load_session(&data.join("session.json"));
             if let Some(w) = warn {
                 ui.set_notice(w.into());
             }
-            bm.restore(&session);
+            bm.restore(&session, restore, urls.is_empty());
             for u in &urls {
                 bm.open_tab(u, false, true);
             }
@@ -148,7 +171,11 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let b2 = b.clone();
         ui.window().on_close_requested(move || {
-            b2.borrow_mut().shutdown();
+            let Ok(mut b) = b2.try_borrow_mut() else { return slint::CloseRequestResponse::KeepWindowShown };
+            if !b.confirm_quit() {
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
+            b.shutdown();
             let _ = slint::quit_event_loop();
             slint::CloseRequestResponse::HideWindow
         });

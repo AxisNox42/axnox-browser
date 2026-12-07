@@ -1,6 +1,6 @@
-[package]
+﻿[package]
 name = "axnox-browser"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "AxNox Browser - light, customizable browser (Slint chrome + system webview)"
 

@@ -401,6 +401,8 @@ component ResizeGrip inherits TouchArea {
     in property <length> start-width;
     // +1 when dragging right widens (left sidebar), -1 for a right sidebar
     in property <float> dir: 1;
+    // widest the bar may get (core SIDE_MAX); the live width never goes past it
+    in property <length> limit: 100000px;
     out property <bool> dragging;
     out property <length> live;
     callback done(length);
@@ -419,7 +421,7 @@ component ResizeGrip inherits TouchArea {
     }
     moved => {
         if self.dragging {
-            self.live = max(24px, self.start-width + (self.absolute-position.x + self.mouse-x - self.start-abs) * dir);
+            self.live = clamp(self.start-width + (self.absolute-position.x + self.mouse-x - self.start-abs) * dir, 24px, self.limit);
         }
     }
     Rectangle {
@@ -447,8 +449,13 @@ export component BarView inherits Rectangle {
     max-height: vertical ? 100000px : extent;
     background: Theme.s1;
     clip: true;
+    // The body follows the live width while dragging (never narrower than the minimum, so below it the
+    // inner edge clips instead of squashing) and stays pinned to the outer window edge.
+    property <length> body-w: dragging ? max(grip.live, 180px * Theme.density) : data.size * Theme.density;
     if open: BarBody {
-        width: vertical ? data.size * Theme.density : parent.width;
+        x: vertical && edge == 3 ? parent.width - self.width : 0px;
+        y: !vertical && edge == 1 ? parent.height - self.height : 0px;
+        width: vertical ? body-w : parent.width;
         height: vertical ? parent.height : data.size * Theme.density;
         data: root.data;
         vertical: root.vertical;
@@ -461,6 +468,7 @@ export component BarView inherits Rectangle {
         x: edge == 3 ? 0px : parent.width - self.width;
         height: parent.height;
         dir: edge == 3 ? -1 : 1;
+        limit: 480px * Theme.density;
         start-width: data.size * Theme.density;
         done(w) => { Bridge.side-resized(w / Theme.density, false); }
     }

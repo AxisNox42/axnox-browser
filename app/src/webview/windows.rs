@@ -348,7 +348,7 @@ unsafe fn hook(view: &WebView, id: TabId) -> windows::core::Result<()> {
             args.VirtualKey(&mut vk)?;
             if let Some(s) = shortcut(vk) {
                 args.SetHandled(true)?;
-                push(Ev::Key(s));
+                push(Ev::Key(id, s));
             }
             Ok(())
         })),

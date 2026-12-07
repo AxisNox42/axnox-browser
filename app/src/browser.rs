@@ -8,7 +8,7 @@ use axnox_browser::history::History;
 use axnox_browser::layout::{effective, side_drag, Layout, SideDrag};
 use axnox_browser::omnibox::resolve_input;
 use crate::float::FloatWin;
-use axnox_browser::split::{clamp_inside, Board, Divider, Rect, Side, SplitErr, SplitMode};
+use axnox_browser::split::{clamp_inside, fit_float, Board, Divider, Rect, Side, SplitErr, SplitMode};
 use axnox_browser::store::{load_json, save_json, Session, SessionTab, Settings};
 use axnox_browser::tabs::{Action, TabId, Tabs};
 use slint::{ComponentHandle, Timer, TimerMode};
@@ -58,6 +58,9 @@ pub struct Browser {
     divs: Vec<Divider>,
     /// The windows of floating tabs (and picture-in-picture).
     floats: HashMap<TabId, FloatWin>,
+    /// Tabs asked to go picture-in-picture, waiting for the page's answer. The page's
+    /// `pip:` messages count only then (any site can post them).
+    pip_pending: HashMap<TabId, Instant>,
     start: Instant,
     policy_scale: u64,
     save_timer: Timer,
@@ -122,6 +125,7 @@ impl Browser {
             board: Board::default(),
             divs: vec![],
             floats: HashMap::new(),
+            pip_pending: HashMap::new(),
             start: Instant::now(),
             policy_scale: o.policy_scale.max(1),
             save_timer: Timer::default(),
@@ -464,7 +468,13 @@ impl Browser {
         }
         let i = self.tabs.active().and_then(|a| list.iter().position(|t| t.id == a)).unwrap_or(0) as isize;
         let n = list.len() as isize;
-        let id = list[((i + step) % n + n) as usize % n as usize].id;
+        // floating tabs are not in the main window's rotation
+        let Some(id) = (1..=n)
+            .map(|k| list[((i + step * k) % n + n) as usize % n as usize].id)
+            .find(|&t| self.board.float_of(t).is_none())
+        else {
+            return;
+        };
         self.activate(id);
     }
 
@@ -778,6 +788,9 @@ impl Browser {
         if target == id {
             return;
         }
+        if self.mode() != SplitMode::Float && self.board.float_of(id).is_some() {
+            self.close_float(id);
+        }
         if self.mode() == SplitMode::Float {
             // free mode: the tab floats where it was dropped
             let d = crate::float::default_rect(self.area());
@@ -860,6 +873,10 @@ impl Browser {
         let mode = self.mode();
         if mode == SplitMode::Float {
             return self.float_tab(other, None, false);
+        }
+        if self.board.float_of(other).is_some() {
+            // a floating tab comes back into the main window to be a pane
+            self.close_float(other);
         }
         match self.board.split(a, other, side, mode) {
             Ok(_) => {
@@ -1047,8 +1064,13 @@ impl Browser {
             return;
         }
         match self.pages.get(&id) {
-            Some(p) => p.eval(&format!("{}
-window.__axnoxPip.on();", crate::webview::PIP_JS)),
+            // one request at a time (a page that never answers can be asked again after 3 s)
+            Some(p) if self.pip_pending.get(&id).is_none_or(|t| t.elapsed() > Duration::from_secs(3)) => {
+                self.pip_pending.insert(id, Instant::now());
+                p.eval(&format!("{}
+window.__axnoxPip.on();", crate::webview::PIP_JS));
+            }
+            Some(_) => {}
             None => {
                 if let Some(ui) = self.ui() {
                     ui.set_notice("이 페이지에서 영상을 찾지 못했습니다".into());
@@ -1058,6 +1080,14 @@ window.__axnoxPip.on();", crate::webview::PIP_JS)),
     }
 
     fn pip_event(&mut self, id: TabId, cmd: &str) {
+        // only answers to our own request, and the bar of a PIP window that exists
+        let ok = match cmd {
+            "found" | "none" => self.pip_pending.remove(&id).is_some_and(|t| t.elapsed() < Duration::from_secs(5)),
+            _ => self.board.float_of(id).is_some_and(|f| f.pip),
+        };
+        if !ok {
+            return;
+        }
         match cmd {
             "found" => {
                 if self.board.float_of(id).is_some_and(|f| !f.pip) {
@@ -1135,7 +1165,7 @@ window.__axnoxPip.on();", crate::webview::PIP_JS)),
         for id in ids {
             if confine && area.w > 0.0 {
                 if let Some(f) = self.board.float_mut(id) {
-                    f.rect = clamp_inside(f.rect, area);
+                    f.rect = fit_float(f.rect, area, crate::float::MIN_W, crate::float::MIN_H);
                 }
             }
             self.place_float(id);
@@ -1177,7 +1207,11 @@ window.__axnoxPip.on();", crate::webview::PIP_JS)),
         let l = |v: i32| v as f32 / s;
         let r = if pip { Rect { x: l(sx), y: l(sy), w: l(sw), h: l(sh) } } else { Rect { x: l(sx - ox), y: l(sy - oy), w: l(sw), h: l(sh) } };
         let area = self.area();
-        let fit = if !pip && self.settings.float_confine && area.w > 0.0 { clamp_inside(r, area) } else { r };
+        let fit = if !pip && self.settings.float_confine && area.w > 0.0 {
+            fit_float(r, area, crate::float::MIN_W, crate::float::MIN_H)
+        } else {
+            r
+        };
         let Some(f) = self.board.float_mut(id) else { return };
         let old = f.rect;
         f.rect = fit;
@@ -1315,7 +1349,7 @@ window.__axnoxPip.on();", crate::webview::PIP_JS)),
                     ui.set_notice("".into());
                 }
             }
-            Ev::Key(k) => self.key(k),
+            Ev::Key(id, k) => self.key(id, k),
             Ev::Page(id, pe) => self.page_event(id, pe),
             Ev::Dl(e) => self.download_event(e),
             Ev::DlCmd(cmd, id) => self.download_cmd(&cmd, id),
@@ -1411,7 +1445,16 @@ window.__axnoxPip.on();", crate::webview::PIP_JS)),
         }
     }
 
-    fn key(&mut self, k: Shortcut) {
+    fn key(&mut self, from: TabId, k: Shortcut) {
+        // in a floating window, keys about "this tab" act on that window's tab
+        if self.board.float_of(from).is_some() {
+            match k {
+                Shortcut::CloseTab => return self.close_tab(from),
+                Shortcut::Pip => return self.pip_tab(from),
+                Shortcut::SplitRight | Shortcut::SplitDown | Shortcut::Ungroup => return,
+                _ => {}
+            }
+        }
         match k {
             Shortcut::NewTab => self.new_tab(),
             Shortcut::CloseTab => {

@@ -31,7 +31,8 @@ pub enum Ev {
     /// The tab sidebar's edge was dropped at this width; `true` if it was the slide-in panel.
     SideResized(f32, bool),
     DismissNotice,
-    Key(Shortcut),
+    /// A shortcut pressed in the page of this tab.
+    Key(TabId, Shortcut),
     Page(TabId, PageEv),
     Dl(DlEv),
     /// A command from the downloads panel (open, folder, pause, resume, cancel, retry, remove, clear, dir, panel).

@@ -296,3 +296,24 @@ fn zone_rect_halves() {
     assert_eq!(zone_rect(p, Some(Side::Top)), Rect { x: 100., y: 0., w: 400., h: 150. });
     assert_eq!(zone_rect(p, None), p);
 }
+
+#[test]
+fn replace_unfloats_new() {
+    let mut b = Board::default();
+    b.split(1, 2, Side::Right, SplitMode::Simple).unwrap();
+    b.float(3, Rect { x: 0., y: 0., w: 300., h: 200. }, false);
+    assert!(b.replace(2, 3));
+    assert!(b.float_of(3).is_none());
+}
+
+#[test]
+fn fit_float_keeps_min_size() {
+    use axnox_browser::split::fit_float;
+    let area = Rect { x: 0., y: 0., w: 1000., h: 600. };
+    // fits: pushed inside
+    assert_eq!(fit_float(Rect { x: 900., y: 0., w: 300., h: 200. }, area, 200., 120.), Rect { x: 700., y: 0., w: 300., h: 200. });
+    // smaller than the window minimum: not shrunk below it
+    let narrow = Rect { x: 0., y: 0., w: 150., h: 600. };
+    let r = fit_float(Rect { x: 0., y: 0., w: 300., h: 200. }, narrow, 200., 120.);
+    assert!(r.w >= 200. && r.h >= 120.);
+}

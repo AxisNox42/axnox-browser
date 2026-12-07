@@ -84,6 +84,7 @@
 
   window.__axnoxPip = {
     on() {
+      if (host) return true; // already on (asked twice)
       video = pick();
       if (!video) {
         send("pip:none");

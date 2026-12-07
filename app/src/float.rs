@@ -16,6 +16,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 /// Space left around the page so the window edges stay grabbable (physical px are this × scale).
 pub const INSET: f32 = 4.0;
+/// The window's smallest size (as in `float.slint`).
+pub const MIN_W: f32 = 200.0;
+pub const MIN_H: f32 = 120.0;
 
 /// A new floating window: 45% of the page area, in the middle.
 pub fn default_rect(area: Rect) -> Rect {
@@ -39,6 +42,14 @@ pub fn work_area(h: HWND, scale: f32) -> Rect {
     let r = mi.rcWork;
     let l = |v: i32| v as f32 / scale;
     Rect { x: l(r.left), y: l(r.top), w: l(r.right - r.left), h: l(r.bottom - r.top) }
+}
+
+/// Is the primary mouse button held right now?
+fn mouse_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+    let vk = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { VK_RBUTTON } else { VK_LBUTTON };
+    (unsafe { GetAsyncKeyState(vk.0 as i32) } as u16 & 0x8000) != 0
 }
 
 pub struct FloatWin {
@@ -137,6 +148,11 @@ impl FloatWin {
     /// Lets Windows move the window with the mouse (the button is already down).
     pub fn start_drag(&self, edge: Option<i32>) {
         let Some(h) = self.hwnd() else { return };
+        // the request may arrive late (page messages are async): with the button already up,
+        // Windows' move loop would wait for a release that never comes
+        if !mouse_down() {
+            return;
+        }
         // HTLEFT 10, HTRIGHT 11, HTTOP 12, HTTOPLEFT 13, HTTOPRIGHT 14, HTBOTTOM 15, HTBOTTOMLEFT 16, HTBOTTOMRIGHT 17
         let ht = match edge {
             None => HTCAPTION,

@@ -258,6 +258,16 @@ pub fn clamp_inside(r: Rect, area: Rect) -> Rect {
     }
 }
 
+/// Keeps a floating window inside `area`, never below the window's own minimum size
+/// (`min_w`×`min_h`): when the area is smaller than that, the window is left where it is.
+pub fn fit_float(r: Rect, area: Rect, min_w: f32, min_h: f32) -> Rect {
+    let r = Rect { w: r.w.max(min_w), h: r.h.max(min_h), ..r };
+    if area.w < min_w || area.h < min_h {
+        return r;
+    }
+    clamp_inside(r, area)
+}
+
 /// Where a tab dropped at (`x`, `y`) on `pane` goes: an edge (outer 25%) splits that way,
 /// the middle (None) shows it in that pane.
 pub fn drop_zone(pane: Rect, x: f32, y: f32) -> Option<Side> {
@@ -398,6 +408,7 @@ impl Board {
             return false;
         }
         self.remove(new);
+        self.unfloat(new);
         let Some(g) = self.groups.iter_mut().find(|g| g.root.contains(old)) else { return false };
         if let Some(leaf) = g.root.leaf_mut(old) {
             *leaf = Node::Leaf(new);

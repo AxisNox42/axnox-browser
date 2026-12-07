@@ -278,3 +278,43 @@ fn set_shown_wakes_sleeping_panes() {
     assert_eq!(t.set_shown(&[a, c], 10), vec![Action::Restore(c)]);
     assert_eq!(t.get(c).unwrap().state, TabState::Live);
 }
+
+fn five() -> (Tabs, Vec<TabId>) {
+    let mut t = Tabs::new();
+    let ids = (0..5).map(|i| t.open(&format!("https://{i}.com/"), false, 0)).collect();
+    (t, ids)
+}
+
+fn order(t: &Tabs) -> Vec<TabId> {
+    t.list().iter().map(|x| x.id).collect()
+}
+
+#[test]
+fn place_block_keeps_together() {
+    let (mut t, v) = five();
+    // tabs 2 and 3 form one row; drop that row at row 2 of the one-time section
+    let key = |id: TabId| (id == v[1] || id == v[2]).then_some(7u64);
+    t.place_block(&[v[1], v[2]], 2, false, &key);
+    assert_eq!(order(&t), vec![v[0], v[3], v[1], v[2], v[4]]);
+}
+
+#[test]
+fn place_block_counts_rows_not_tabs() {
+    let (mut t, v) = five();
+    // 0 and 1 are one row: moving 4 to row 1 puts it after both
+    let key = |id: TabId| (id == v[0] || id == v[1]).then_some(7u64);
+    t.place_block(&[v[4]], 1, false, &key);
+    assert_eq!(order(&t), vec![v[0], v[1], v[4], v[2], v[3]]);
+}
+
+#[test]
+fn place_block_respects_space_divider() {
+    let (mut t, v) = five();
+    let key = |_| None;
+    t.place_block(&[v[3], v[4]], 0, true, &key);
+    assert_eq!(order(&t), vec![v[3], v[4], v[0], v[1], v[2]]);
+    assert!(t.get(v[3]).unwrap().pinned && t.get(v[4]).unwrap().pinned);
+    t.place_block(&[v[4]], 99, false, &key);
+    assert_eq!(order(&t), vec![v[3], v[0], v[1], v[2], v[4]]);
+    assert!(!t.get(v[4]).unwrap().pinned);
+}

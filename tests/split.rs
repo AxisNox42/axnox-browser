@@ -263,3 +263,11 @@ fn unsaved_tabs_leave_group_out_of_session() {
     let (groups, _) = b.to_session(&|t| if t == 2 { None } else { Some(0) });
     assert!(groups.is_empty());
 }
+
+#[test]
+fn rows_collect_group_members() {
+    let mut b = Board::default();
+    b.split(2, 5, Side::Right, SplitMode::Simple).unwrap();
+    let r = rows(&[1, 2, 3, 4, 5], &|t| b.group_of(t).map(|g| g.id));
+    assert_eq!(r, vec![vec![1], vec![2, 5], vec![3], vec![4]]);
+}

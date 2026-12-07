@@ -81,6 +81,14 @@ component TabItem inherits Rectangle {
     in property <bool> active: tab.id == Bridge.active-id;
     callback drag(length);
     callback drop(length);
+    // X, middle click: a split group's row closes every pane's tab
+    function close() {
+        if tab.members > 1 {
+            Bridge.tab-split(tab.id, "close-group");
+        } else {
+            Bridge.close-tab(tab.id);
+        }
+    }
     property <bool> dragging;
     property <bool> x-hover;
     // pointer position in window coordinates when pressed. The item itself moves while
@@ -95,7 +103,7 @@ component TabItem inherits Rectangle {
         mouse-cursor: default;
         pointer-event(e) => {
             if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
-                Bridge.close-tab(tab.id);
+                root.close();
             } else if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
                 Overlay.tab-menu-id = tab.id;
                 Overlay.tab-menu-pinned = tab.pinned;
@@ -126,6 +134,15 @@ component TabItem inherits Rectangle {
             }
         }
     }
+    // top strip: tabs of one split group are underlined
+    if tab.grouped && !vertical: Rectangle {
+        x: parent.width * 0.2;
+        y: parent.height - 3px;
+        width: parent.width * 0.6;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.text3;
+    }
     // pinned marker (the side list shows saved tabs in their own section instead)
     if tab.pinned && !vertical: Rectangle {
         x: 0;
@@ -139,7 +156,28 @@ component TabItem inherits Rectangle {
         padding-left: 10px;
         padding-right: 4px;
         spacing: 6px;
-        Rectangle {
+        // a split group's row: every pane's favicon side by side
+        if tab.members > 1: Rectangle {
+            width: min(tab.members, 4) * 15px + 1px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            for img[k] in tab.icons: Rectangle {
+                x: k * 15px;
+                width: 14px;
+                height: 14px;
+                y: 2px;
+                border-radius: 3px;
+                background: Theme.s2;
+                Image {
+                    width: 14px;
+                    height: 14px;
+                    source: img;
+                    image-fit: contain;
+                    opacity: tab.state == 0 ? 1 : 0.55;
+                }
+            }
+        }
+        if tab.members <= 1: Rectangle {
             width: 18px;
             height: 18px;
             y: (parent.height - self.height) / 2;
@@ -171,6 +209,13 @@ component TabItem inherits Rectangle {
             font-size: Theme.font-size;
             font-italic: tab.state == 2;
         }
+        // in a floating window
+        if tab.floating: Text {
+            vertical-alignment: center;
+            text: "◳";
+            color: Theme.text3;
+            font-size: Theme.font-size;
+        }
         if tab.audible: Path {
             width: 14px;
             height: 14px;
@@ -191,7 +236,7 @@ component TabItem inherits Rectangle {
             icon: Icons.close;
             opacity: ta.has-hover || self.hovered || active ? 1 : 0;
             changed hovered => { root.x-hover = self.hovered; }
-            clicked => { Bridge.close-tab(tab.id); }
+            clicked => { root.close(); }
         }
     }
 }

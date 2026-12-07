@@ -15,6 +15,12 @@ export struct TabData {
     has-icon: bool,
     // in a split group
     grouped: bool,
+    // side list: a split group shows as one row (`id` is its focused pane); `icons` holds every
+    // pane's favicon when `members` > 1
+    members: int,
+    icons: [image],
+    // shown in its own floating window
+    floating: bool,
 }
 
 // One line of parts in a bar. `tabs-plus`: the tab strip draws "+" after its last tab.

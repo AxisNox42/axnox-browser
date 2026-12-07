@@ -577,27 +577,64 @@ impl Browser {
         let meta = &self.meta;
         let (icons, dir) = (&self.icons, self.data.join("favicons"));
         let board = &self.board;
-        let rows = chrome::tab_rows(self.tabs.list(), &|id| meta.get(&id).is_some_and(|m| m.loading), &|url| {
-            // the browser's own pages (new tab, settings) wear the app icon
-            if url.starts_with("axnox://") {
-                return chrome::app_icon();
-            }
-            let key = chrome::icon_key(url);
-            if !chrome::icon_file_ok(&key) {
-                return None;
-            }
-            icons
-                .borrow_mut()
-                .entry(key)
-                .or_insert_with_key(|k| std::fs::read(dir.join(format!("{k}.png"))).ok().and_then(|b| chrome::decode_icon(&b)))
-                .clone()
-        }, &|id| board.group_of(id).is_some());
+        let order: Vec<TabId> = self.tabs.list().iter().map(|t| t.id).collect();
+        let side = !ui.global::<Bridge>().get_tabs_top();
+        let groups = self.display_rows(&order, side);
+        let pinned_rows = groups.iter().filter(|r| self.tabs.get(r[0]).is_some_and(|t| t.pinned)).count();
+        let rows = chrome::tab_rows(
+            self.tabs.list(),
+            &groups,
+            &|row| board.group_of(row[0]).filter(|_| row.len() > 1).map_or(row[0], |g| g.focus),
+            &|id| meta.get(&id).is_some_and(|m| m.loading),
+            &|url| {
+                // the browser's own pages (new tab, settings) wear the app icon
+                if url.starts_with("axnox://") {
+                    return chrome::app_icon();
+                }
+                let key = chrome::icon_key(url);
+                if !chrome::icon_file_ok(&key) {
+                    return None;
+                }
+                icons
+                    .borrow_mut()
+                    .entry(key)
+                    .or_insert_with_key(|k| std::fs::read(dir.join(format!("{k}.png"))).ok().and_then(|b| chrome::decode_icon(&b)))
+                    .clone()
+            },
+            &|id| board.group_of(id).is_some(),
+            &|id| board.float_of(id).is_some(),
+        );
         let br = ui.global::<Bridge>();
         if let Some(fresh) = chrome::set_tab_rows(br.get_tabs(), rows) {
             br.set_tabs(fresh);
         }
-        br.set_pinned_count(self.tabs.list().iter().filter(|t| t.pinned).count() as i32);
+        br.set_pinned_count(pinned_rows as i32);
         br.set_active_id(self.tabs.active().map_or(-1, |a| a as i32));
+    }
+
+    /// Rows of the tab list: in the side list a split group is one row; the top strip shows
+    /// every tab.
+    fn display_rows(&self, order: &[TabId], side: bool) -> Vec<Vec<TabId>> {
+        if side {
+            axnox_browser::split::rows(order, &|t| self.board.group_of(t).map(|g| g.id))
+        } else {
+            order.iter().map(|&t| vec![t]).collect()
+        }
+    }
+
+    /// Moves a side-list row (a tab, or a whole split group) to row `row` of a section.
+    fn place_row(&mut self, id: TabId, row: usize, pinned: bool) {
+        let ids = match self.board.group_of(id) {
+            Some(g) => {
+                let set = self.board.members(g.id);
+                self.tabs.list().iter().map(|t| t.id).filter(|t| set.contains(t)).collect()
+            }
+            None => vec![id],
+        };
+        let board = &self.board;
+        self.tabs.place_block(&ids, row, pinned, &|t| board.group_of(t).map(|g| g.id));
+        self.refresh_tabs();
+        self.changed();
     }
 
     fn refresh_chrome(&self) {
@@ -770,6 +807,13 @@ impl Browser {
                 self.activate(id);
                 self.ungroup();
             }
+            // the X of a split group's row: every pane's tab (Space tabs go to sleep)
+            "close-group" => {
+                let ids = self.board.group_of(id).map(|g| self.board.members(g.id)).unwrap_or_else(|| vec![id]);
+                for t in ids {
+                    self.close_tab(t);
+                }
+            }
             _ => {}
         }
     }
@@ -808,13 +852,16 @@ impl Browser {
                 self.changed();
             }
             Ev::PinTab(id, on) => {
-                self.tabs.set_pinned(id, on);
+                // a split group's row saves (or unsaves) every pane's tab
+                let ids = self.board.group_of(id).map(|g| self.board.members(g.id)).unwrap_or_else(|| vec![id]);
+                for t in ids {
+                    self.tabs.set_pinned(t, on);
+                }
                 self.refresh_tabs();
                 self.changed();
             }
             Ev::PlaceTab(id, i, pinned) => {
-                self.tabs.place(id, i, pinned);
-                self.refresh_tabs();
+                self.place_row(id, i, pinned);
                 self.changed();
             }
             Ev::RemoveTab(id) => self.remove_tab(id),

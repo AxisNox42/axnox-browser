@@ -258,6 +258,26 @@ pub fn clamp_inside(r: Rect, area: Rect) -> Rect {
     }
 }
 
+/// The side list's rows: tabs in `order`, with every tab of one group (`key`) in the row
+/// where the group first appears.
+pub fn rows(order: &[TabId], key: &dyn Fn(TabId) -> Option<GroupId>) -> Vec<Vec<TabId>> {
+    let mut out: Vec<Vec<TabId>> = vec![];
+    let mut at: Vec<(GroupId, usize)> = vec![];
+    for &t in order {
+        match key(t) {
+            Some(g) => match at.iter().find(|(k, _)| *k == g) {
+                Some(&(_, i)) => out[i].push(t),
+                None => {
+                    at.push((g, out.len()));
+                    out.push(vec![t]);
+                }
+            },
+            None => out.push(vec![t]),
+        }
+    }
+    out
+}
+
 #[derive(Debug, Default)]
 pub struct Board {
     groups: Vec<Group>,

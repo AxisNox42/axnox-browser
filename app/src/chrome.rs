@@ -163,38 +163,53 @@ pub fn decode_icon(png_bytes: &[u8]) -> Option<slint::Image> {
     Some(slint::Image::from_rgba8(px))
 }
 
+/// One row per entry of `rows` (a split group's tabs share a row in the side list; the top
+/// strip passes one tab per row). `main(row)` is the tab whose title and id the row shows.
 pub fn tab_rows(
     tabs: &[Tab],
+    rows: &[Vec<u64>],
+    main: &dyn Fn(&[u64]) -> u64,
     loading: &dyn Fn(u64) -> bool,
     icon: &dyn Fn(&str) -> Option<slint::Image>,
     grouped: &dyn Fn(u64) -> bool,
+    floating: &dyn Fn(u64) -> bool,
 ) -> Vec<TabData> {
-    let v: Vec<TabData> = tabs
-        .iter()
-        .map(|t| TabData {
-            id: t.id as i32,
-            title: SharedString::from(if !t.title.is_empty() {
-                t.title.as_str()
-            } else if crate::pages::is_newtab(&t.url) {
-                "새 탭"
+    let get = |id: u64| tabs.iter().find(|t| t.id == id);
+    rows.iter()
+        .filter_map(|row| {
+            let t = get(main(row))?;
+            let icons: Vec<slint::Image> = if row.len() > 1 {
+                row.iter().filter_map(|&m| get(m)).map(|m| icon(&m.url).unwrap_or_default()).take(4).collect()
             } else {
-                t.url.as_str()
-            }),
-            host: badge(&t.url).into(),
-            pinned: t.pinned,
-            state: match t.state {
-                TabState::Live => 0,
-                TabState::Frozen => 1,
-                TabState::Discarded => 2,
-            },
-            audible: t.audible,
-            loading: loading(t.id),
-            has_icon: icon(&t.url).is_some(),
-            icon: icon(&t.url).unwrap_or_default(),
-            grouped: grouped(t.id),
+                vec![]
+            };
+            Some(TabData {
+                id: t.id as i32,
+                title: SharedString::from(if !t.title.is_empty() {
+                    t.title.as_str()
+                } else if crate::pages::is_newtab(&t.url) {
+                    "새 탭"
+                } else {
+                    t.url.as_str()
+                }),
+                host: badge(&t.url).into(),
+                pinned: t.pinned,
+                state: match t.state {
+                    TabState::Live => 0,
+                    TabState::Frozen => 1,
+                    TabState::Discarded => 2,
+                },
+                audible: row.iter().filter_map(|&m| get(m)).any(|m| m.audible),
+                loading: loading(t.id),
+                has_icon: icon(&t.url).is_some(),
+                icon: icon(&t.url).unwrap_or_default(),
+                grouped: grouped(t.id),
+                members: row.len() as i32,
+                icons: ModelRc::new(VecModel::from(icons)),
+                floating: floating(t.id),
+            })
         })
-        .collect();
-    v
+        .collect()
 }
 
 /// Puts `rows` into the tab list the window already shows, changing only rows that differ.

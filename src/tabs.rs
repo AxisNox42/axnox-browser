@@ -196,6 +196,31 @@ impl Tabs {
         self.tabs.insert(at, tab);
     }
 
+    /// Moves `ids` together (in that order) into a section (`pinned`: the Space) so they start
+    /// display row `row` of it. Rows join tabs of one group (`key`), as in the side list.
+    pub fn place_block(&mut self, ids: &[TabId], row: usize, pinned: bool, key: &dyn Fn(TabId) -> Option<u64>) {
+        let mut block = vec![];
+        for id in ids {
+            if let Some(i) = self.index(*id) {
+                let mut t = self.tabs.remove(i);
+                t.pinned = pinned;
+                block.push(t);
+            }
+        }
+        let np = self.pinned_count();
+        let (start, end) = if pinned { (0, np) } else { (np, self.tabs.len()) };
+        let section: Vec<TabId> = self.tabs[start..end].iter().map(|t| t.id).collect();
+        let rows = crate::split::rows(&section, key);
+        let at = match rows.get(row) {
+            // before the row's first tab in the list
+            Some(r) => r.iter().filter_map(|id| self.index(*id)).min().unwrap_or(end),
+            None => end,
+        };
+        for (k, t) in block.into_iter().enumerate() {
+            self.tabs.insert(at + k, t);
+        }
+    }
+
     /// Pinned tabs (the saved "Space" above the divider) live at the front.
     pub fn set_pinned(&mut self, id: TabId, pinned: bool) {
         let Some(i) = self.index(id) else { return };

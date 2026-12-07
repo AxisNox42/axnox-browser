@@ -248,6 +248,15 @@ export component AddressBox inherits Rectangle {
             reject
         }
     }
+    // First click on an unfocused box selects the whole address (like other browsers);
+    // later clicks place the cursor.
+    if !ti.has-focus: TouchArea {
+        mouse-cursor: text;
+        clicked => {
+            ti.focus();
+            ti.select-all();
+        }
+    }
     if ti.text == "" && !ti.has-focus: Text {
         x: 10px;
         vertical-alignment: center;

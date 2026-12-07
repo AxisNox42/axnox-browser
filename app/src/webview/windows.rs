@@ -8,8 +8,7 @@ use std::path::PathBuf;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::core::{Interface, BOOL, PWSTR};
-use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF};
+use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
@@ -20,7 +19,6 @@ const DIRTY_JS: &str = include_str!("../inject/dirty.js");
 pub struct Engine {
     context: WebContext,
     env: Option<ICoreWebView2Environment>,
-    extensions: Option<PathBuf>,
 }
 
 impl Engine {
@@ -28,8 +26,13 @@ impl Engine {
         self.env.as_ref()
     }
 
-    pub fn new(data: PathBuf, extensions: Option<PathBuf>) -> Engine {
-        Engine { context: WebContext::new(Some(data)), env: None, extensions }
+    pub fn new(data: PathBuf) -> Engine {
+        Engine { context: WebContext::new(Some(data)), env: None }
+    }
+
+    /// True until the first page exists (the profile can be set up then).
+    pub fn is_new(&self) -> bool {
+        self.env.is_none()
     }
 }
 
@@ -37,6 +40,8 @@ pub struct Page {
     pub view: WebView,
     hole_rects: Vec<[i32; 4]>,
     size: (i32, i32),
+    /// Corner radius of the page card, physical pixels.
+    radius: i32,
 }
 
 fn take(p: PWSTR) -> String {
@@ -64,6 +69,7 @@ fn shortcut(vk: u32) -> Option<Shortcut> {
         (false, false, true, _) if key == 'D' => Shortcut::FocusAddress,
         (false, false, false, 0x75) => Shortcut::FocusAddress, // F6
         (true, false, false, 0xBC) => Shortcut::Settings,      // Ctrl+,
+        (true, false, true, _) if key == 'C' => Shortcut::Compact,
         _ => return None,
     })
 }
@@ -93,10 +99,8 @@ impl Page {
                 push(Ev::Page(id, PageEv::NewWindow(url)));
                 NewWindowResponse::Deny
             })
-            .with_browser_extensions_enabled(engine.extensions.is_some());
-        if let Some(ext) = &engine.extensions {
-            b = b.with_extensions_path(ext);
-        }
+            // Always on: every page of one profile must use the same environment options.
+            .with_browser_extensions_enabled(true);
         if let Some(env) = &engine.env {
             b = b.with_environment(env.clone());
         }
@@ -105,7 +109,7 @@ impl Page {
             engine.env = Some(view.environment());
         }
         unsafe { hook(&view, id) }.map_err(|e| format!("웹 페이지 이벤트를 연결하지 못했습니다: {e}"))?;
-        Ok(Page { view, hole_rects: vec![], size: (0, 0) })
+        Ok(Page { view, hole_rects: vec![], size: (0, 0), radius: 0 })
     }
 
     pub fn navigate(&self, url: &str) {
@@ -143,7 +147,8 @@ impl Page {
     }
 
     /// Places the page (physical pixels, relative to the parent window).
-    pub fn set_bounds(&mut self, x: i32, y: i32, w: i32, h: i32) {
+    pub fn set_bounds(&mut self, x: i32, y: i32, w: i32, h: i32, radius: i32) {
+        self.radius = radius;
         let _ = self.view.set_bounds(Rect {
             position: PhysicalPosition::new(x, y).into(),
             size: PhysicalSize::new(w.max(1) as u32, h.max(1) as u32).into(),
@@ -167,11 +172,16 @@ impl Page {
     fn apply_region(&self) {
         let hwnd = self.view.hwnd();
         unsafe {
-            if self.hole_rects.is_empty() {
+            if self.hole_rects.is_empty() && self.radius <= 0 {
                 SetWindowRgn(hwnd, None, true);
                 return;
             }
-            let rgn = CreateRectRgn(0, 0, self.size.0, self.size.1);
+            let (w, h) = self.size;
+            let rgn = if self.radius > 0 {
+                CreateRoundRectRgn(0, 0, w + 1, h + 1, self.radius * 2, self.radius * 2)
+            } else {
+                CreateRectRgn(0, 0, w, h)
+            };
             for [x, y, w, h] in &self.hole_rects {
                 let hole = CreateRectRgn(*x, *y, x + w, y + h);
                 CombineRgn(Some(rgn), Some(rgn), Some(hole), RGN_DIFF);
@@ -184,9 +194,6 @@ impl Page {
 
     pub fn webview(&self) -> ICoreWebView2 {
         self.view.webview()
-    }
-    pub fn host_hwnd(&self) -> HWND {
-        self.view.hwnd()
     }
 }
 

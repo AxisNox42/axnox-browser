@@ -17,9 +17,11 @@ window.axnoxSettings = (data) => {
   $("engine").value = known ? s.search.name : "custom";
   $("customRow").hidden = known;
   $("template").value = s.search.template;
+  $("tabLayout").value = s.tab_layout === "top" ? "top" : "sidebar";
+  $("sideWidth").value = s.sidebar_width ?? 260;
   $("freeze").value = s.freeze_after_min;
   $("discard").value = s.discard_after_min;
-  for (const [id, key] of [["adblock", "adblock"], ["animations", "animations"], ["restore", "restore_session"]]) {
+  for (const [id, key] of [["adblock", "adblock"], ["animations", "animations"], ["restore", "restore_session"], ["compact", "compact"]]) {
     $(id).classList.toggle("on", !!s[key]);
   }
   $("packDir").textContent = data.packDir || "";
@@ -40,6 +42,16 @@ function save() {
   flash = setTimeout(() => ($("saved").textContent = ""), 1200);
 }
 
+$("sideWidth").onchange = (e) => {
+  const n = Math.min(480, Math.max(180, Math.round(Number(e.target.value) || 260)));
+  e.target.value = n;
+  current.sidebar_width = n;
+  save();
+};
+$("tabLayout").onchange = (e) => {
+  current.tab_layout = e.target.value;
+  save();
+};
 $("engine").onchange = (e) => {
   const v = e.target.value;
   $("customRow").hidden = v !== "custom";
@@ -61,7 +73,7 @@ for (const [id, key] of [["freeze", "freeze_after_min"], ["discard", "discard_af
     save();
   };
 }
-for (const [id, key] of [["adblock", "adblock"], ["animations", "animations"], ["restore", "restore_session"]]) {
+for (const [id, key] of [["adblock", "adblock"], ["animations", "animations"], ["restore", "restore_session"], ["compact", "compact"]]) {
   $(id).onclick = () => {
     current[key] = !current[key];
     $(id).classList.toggle("on", current[key]);

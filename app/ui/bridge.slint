@@ -12,11 +12,23 @@ export struct TabData {
     loading: bool,
 }
 
+// One line of parts in a bar. `tabs-plus`: the tab strip draws "+" after its last tab.
+// `stretch`: the row takes the bar's spare length (tab list, spacer).
+export struct RowData {
+    items: [int],
+    tabs-plus: bool,
+    stretch: bool,
+}
+
 export struct BarData {
     size: length,
     // 0 fixed, 1 collapsed, 2 autohide
     mode: int,
-    items: [int],
+    rows: [RowData],
+    // holds the address box: an auto-hide bar stays out while typing
+    has-address: bool,
+    // a side bar with the tab list: its inner edge can be dragged to resize it
+    resizable: bool,
 }
 
 export struct SuggestData {
@@ -32,7 +44,9 @@ export global Bridge {
     in property <bool> can-back;
     in property <bool> can-forward;
     in property <[SuggestData]> suggestions;
-    out property <bool> address-focused;
+    in property <bool> compact;
+    in property <bool> tabs-top;
+    in-out property <bool> address-focused;
 
     callback back();
     callback forward();
@@ -50,6 +64,9 @@ export global Bridge {
     callback panels();
     // An overlay drawn over the page area: Rust cuts a hole in the web view there.
     callback hole(string, bool, length, length, length, length);
+    // The tab sidebar's edge was dropped at this width (logical px, density removed).
+    // `floating`: it was the slide-in panel, not a bar in the layout.
+    callback side-resized(length, bool);
 }
 
 // Where overlays open. Written by the part that opens them.

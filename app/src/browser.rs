@@ -3,11 +3,12 @@ use crate::events::{push, Ev, PageEv, Shortcut};
 use crate::webview::{Engine, Page};
 use crate::{chrome, lean, pages, platform, Bridge, MainWindow, Overlay};
 use axnox_browser::history::History;
+use axnox_browser::layout::{effective, side_drag, Layout, SideDrag};
 use axnox_browser::omnibox::resolve_input;
 use axnox_browser::store::{save_json, Session, SessionTab, Settings};
 use axnox_browser::tabs::{Action, TabId, Tabs};
 use slint::{ComponentHandle, Timer, TimerMode};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -23,7 +24,17 @@ pub struct Options {
     pub settings: Settings,
     /// Divides the freeze/discard times (test runs only).
     pub policy_scale: u64,
+    /// The UI pack's `layout.json`, when it has one (wins over the built-in presets).
+    pub pack_layout: Option<Layout>,
 }
+
+/// The layout the window shows for these settings.
+pub fn window_layout(pack: Option<&Layout>, s: &Settings) -> Layout {
+    effective(pack, &s.tab_layout, s.compact, s.sidebar_width)
+}
+
+/// How long a new page may stay hidden while it loads (no white flash), at most.
+const REVEAL_AFTER: Duration = Duration::from_millis(1500);
 
 pub struct Browser {
     ui: slint::Weak<MainWindow>,
@@ -41,6 +52,9 @@ pub struct Browser {
     save_timer: Timer,
     tick_timer: Timer,
     address_focused: bool,
+    pack_layout: Option<Layout>,
+    /// Pages created but not loaded yet: kept hidden so the card never flashes white.
+    unpainted: HashSet<TabId>,
 }
 
 impl Browser {
@@ -68,6 +82,8 @@ impl Browser {
             save_timer: Timer::default(),
             tick_timer: Timer::default(),
             address_focused: false,
+            pack_layout: o.pack_layout,
+            unpainted: HashSet::new(),
         };
         let every = Duration::from_secs((30 / b.policy_scale).max(1));
         b.tick_timer.start(TimerMode::Repeated, every, || push(Ev::Tick));
@@ -118,6 +134,7 @@ impl Browser {
 
     fn create_page(&mut self, id: TabId, url: &str) {
         let Some(ui) = self.ui() else { return };
+        let first = self.engine.is_new();
         let Some(hwnd) = platform::main_hwnd(ui.window()) else {
             crate::log::line("create_page: no window handle");
             return;
@@ -125,8 +142,12 @@ impl Browser {
         crate::log::line(&format!("create_page {id} {url} parent {:?}", hwnd.0));
         match Page::create(&mut self.engine, &platform::Parent(hwnd), id, url) {
             Ok(p) => {
-                crate::log::line(&format!("page {id} hwnd {:?}", p.host_hwnd().0));
+                if first {
+                    crate::adblock::sync(&p.webview(), crate::adblock::bundled_dir().as_deref(), self.settings.adblock);
+                }
                 self.pages.insert(id, p);
+                self.unpainted.insert(id);
+                Timer::single_shot(REVEAL_AFTER, move || push(Ev::Page(id, PageEv::Reveal)));
             }
             Err(e) => {
                 crate::log::line(&e);
@@ -181,6 +202,7 @@ impl Browser {
             }
             Action::Discard(id) => {
                 self.pages.remove(&id);
+                self.unpainted.remove(&id);
                 self.meta.remove(&id);
             }
         }
@@ -188,6 +210,7 @@ impl Browser {
 
     pub fn close_tab(&mut self, id: TabId) {
         self.pages.remove(&id);
+        self.unpainted.remove(&id);
         self.meta.remove(&id);
         if self.shown == Some(id) {
             self.shown = None;
@@ -229,15 +252,50 @@ impl Browser {
             }
             self.shown = active;
             self.layout();
-            if let Some(p) = active.and_then(|a| self.pages.get(&a)) {
-                p.show(true);
-                if !self.address_focused {
-                    p.focus();
-                }
+            if let Some(a) = active {
+                self.reveal(a);
             }
         }
         self.refresh_chrome();
         self.refresh_eco();
+    }
+
+    /// Shows the page of `id` if it is the visible tab and has painted something.
+    fn reveal(&self, id: TabId) {
+        if self.shown != Some(id) || self.unpainted.contains(&id) {
+            return;
+        }
+        if let Some(p) = self.pages.get(&id) {
+            p.show(true);
+            if !self.address_focused {
+                p.focus();
+            }
+        }
+    }
+
+    /// Puts the layout for the current settings (and pack) on the window.
+    fn apply_layout(&self) {
+        let Some(ui) = self.ui() else { return };
+        let l = window_layout(self.pack_layout.as_ref(), &self.settings);
+        chrome::apply_layout(&ui, &l, self.settings.compact, self.settings.tab_layout == "top");
+    }
+
+    fn toggle_compact(&mut self) {
+        let mut s = self.settings.clone();
+        s.compact = !s.compact;
+        self.apply_settings(s);
+    }
+
+    fn toggle_tab_side(&mut self) {
+        if self.pack_layout.is_some() {
+            if let Some(ui) = self.ui() {
+                ui.set_notice("UI 팩의 layout.json을 쓰는 중이라 탭 위치는 팩이 정합니다".into());
+            }
+            return;
+        }
+        let mut s = self.settings.clone();
+        s.tab_layout = if s.tab_layout == "top" { "sidebar".into() } else { "top".into() };
+        self.apply_settings(s);
     }
 
     /// Efficiency mode for every renderer that isn't drawing the visible tab.
@@ -312,8 +370,9 @@ impl Browser {
                 [l, t, (hw * s).round() as i32, (hh * s).round() as i32]
             })
             .collect();
+        let radius = self.ui().map_or(0.0, |ui| ui.get_card_radius() * s).round() as i32;
         if let Some(p) = self.shown.and_then(|id| self.pages.get_mut(&id)) {
-            p.set_bounds(x, y, w, h);
+            p.set_bounds(x, y, w, h, radius);
             p.set_holes(holes);
         }
     }
@@ -360,6 +419,13 @@ impl Browser {
             }
             Ev::AddressFocus(on) => {
                 self.address_focused = on;
+                if on {
+                    // Windows keyboard focus is still in the page's window after a click on
+                    // the chrome: hand it to the main window so typing reaches the address box.
+                    if let Some(p) = self.active_page() {
+                        p.focus_parent();
+                    }
+                }
                 if !on {
                     self.refresh_chrome();
                     if let Some(p) = self.active_page() {
@@ -376,6 +442,18 @@ impl Browser {
                 self.layout();
             }
             Ev::ContentChanged => self.layout(),
+            Ev::SideResized(w, floating) => {
+                let mut s = self.settings.clone();
+                match side_drag(w) {
+                    SideDrag::Width(n) => s.sidebar_width = Some(n),
+                    // narrower than the minimum: the sidebar becomes the slide-in panel
+                    SideDrag::Collapse if !floating => s.compact = true,
+                    SideDrag::Collapse => {}
+                }
+                self.apply_settings(s);
+                // the drag may end at the same width: put the bar back to its saved size
+                self.apply_layout();
+            }
             Ev::DismissNotice => {
                 if let Some(ui) = self.ui() {
                     ui.set_notice("".into());
@@ -439,6 +517,8 @@ impl Browser {
             }
             "devtools" => self.active_page().map_or((), Page::devtools),
             "settings" => self.open_settings(),
+            "compact" => self.toggle_compact(),
+            "tabside" => self.toggle_tab_side(),
             "packdir" => platform::open_folder(axnox_browser::pack::pack_dir()),
             "quit" => {
                 self.save_session();
@@ -481,6 +561,7 @@ impl Browser {
                 }
             }
             Shortcut::Settings => self.open_settings(),
+            Shortcut::Compact => self.toggle_compact(),
         }
     }
 
@@ -507,8 +588,17 @@ impl Browser {
                 }
                 self.changed();
             }
+            PageEv::Reveal => {
+                if self.unpainted.remove(&id) {
+                    self.reveal(id);
+                }
+                return;
+            }
             PageEv::Loading(on) => {
                 self.meta.entry(id).or_default().loading = on;
+                if !on && self.unpainted.remove(&id) {
+                    self.reveal(id);
+                }
                 if !on {
                     self.refresh_eco();
                 }
@@ -553,7 +643,18 @@ impl Browser {
     }
 
     pub fn apply_settings(&mut self, s: Settings) {
+        if s.adblock != self.settings.adblock {
+            if let Some(p) = self.active_page() {
+                crate::adblock::sync(&p.webview(), crate::adblock::bundled_dir().as_deref(), s.adblock);
+            }
+        }
+        let relayout = s.compact != self.settings.compact
+            || s.tab_layout != self.settings.tab_layout
+            || s.sidebar_width != self.settings.sidebar_width;
         self.settings = s;
+        if relayout {
+            self.apply_layout();
+        }
         if let Err(e) = save_json(&self.data.join("settings.json"), &self.settings) {
             if let Some(ui) = self.ui() {
                 ui.set_notice(e.into());

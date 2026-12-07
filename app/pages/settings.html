@@ -49,13 +49,29 @@
   </section>
 
   <section>
+    <h2>모양</h2>
+    <div class="card">
+      <div class="row"><div class="t">탭 위치<small>UI 팩에 layout.json이 있으면 팩이 정합니다</small></div>
+        <select id="tabLayout">
+          <option value="sidebar">옆 (사이드바)</option>
+          <option value="top">위</option>
+        </select>
+      </div>
+      <div class="row"><div class="t">사이드바 너비<small>180~480px. 사이드바 가장자리를 끌어도 바뀝니다. 180보다 좁게 끌면 왼쪽 끝에 마우스를 댈 때만 나오는 떠 있는 패널이 됩니다</small></div>
+        <input type="number" id="sideWidth" min="180" max="480" step="10"> px</div>
+      <div class="row"><div class="t">컴팩트 모드<small>막대를 숨기고, 창 가장자리에 마우스를 대면 밀려 나옵니다 (Ctrl+Alt+C)</small></div>
+        <button class="toggle" id="compact" aria-label="컴팩트 모드"></button></div>
+    </div>
+  </section>
+
+  <section>
     <h2>가볍게</h2>
     <div class="card">
       <div class="row"><div class="t">안 보는 탭 얼리기<small>스크립트를 멈추고 메모리를 줄입니다. 소리 나는 탭·고정 탭·입력 중인 탭은 제외</small></div>
         <input type="number" id="freeze" min="1" max="600"> 분 뒤</div>
       <div class="row"><div class="t">안 보는 탭 내리기<small>페이지를 닫고 제목·주소만 남깁니다. 누르면 다시 불러옵니다</small></div>
         <input type="number" id="discard" min="1" max="1440"> 분 뒤</div>
-      <div class="row"><div class="t">광고·추적 차단<small>uBlock Origin Lite. 바꾸면 다시 시작할 때 적용됩니다</small></div>
+      <div class="row"><div class="t">광고·추적 차단<small>uBlock Origin Lite (내장). 바로 적용됩니다</small></div>
         <button class="toggle" id="adblock" aria-label="광고·추적 차단"></button></div>
       <div class="row"><div class="t">움직임<small>막대 슬라이드 같은 짧은 애니메이션. 다시 시작할 때 적용됩니다</small></div>
         <button class="toggle" id="animations" aria-label="움직임"></button></div>

@@ -50,7 +50,8 @@ export component MainWindow inherits Window {
     preferred-height: 820px;
     min-width: 480px;
     min-height: 320px;
-    background: Theme.bg;
+    // The chrome color all around; the page sits on a rounded card inside it.
+    background: Theme.s1;
     default-font-family: Theme.font;
 
     in property <[BarData]> top-bars;
@@ -81,13 +82,20 @@ export component MainWindow inherits Window {
 
     callback dismiss-notice();
 
+    // Gaps around the page card: none toward a fixed bar (it has its own padding).
+    property <length> gap: fullscreen ? 0px : 6px;
+    property <length> pad-l: left-bars.length > 0 && !fullscreen ? 0px : gap;
+    property <length> pad-r: right-bars.length > 0 && !fullscreen ? 0px : gap;
+    property <length> pad-t: (top-bars.length > 0 || notice != "") && !fullscreen ? 0px : gap;
+    property <length> pad-b: bottom-bars.length > 0 && !fullscreen ? 0px : gap;
+    out property <length> card-radius: fullscreen ? 0px : Theme.radius;
+
     VerticalLayout {
         for b in top-bars: BarView {
             edge: 0;
             data: b;
             hidden: root.fullscreen;
         }
-        if auto-top-on && !fullscreen: Rectangle { height: 4px; }
         if notice != "" && !fullscreen: Rectangle {
             height: 30px;
             background: Theme.s2;
@@ -116,18 +124,24 @@ export component MainWindow inherits Window {
                 data: b;
                 hidden: root.fullscreen;
             }
-            if auto-left-on && !fullscreen: Rectangle { width: 4px; }
-            content := Rectangle {
+            card-box := Rectangle {
                 horizontal-stretch: 1;
+                // The page card. Rust puts the web view exactly here and rounds its corners.
+                content := Rectangle {
+                    x: pad-l;
+                    y: pad-t;
+                    width: parent.width - pad-l - pad-r;
+                    height: parent.height - pad-t - pad-b;
+                    background: Theme.bg;
+                    border-radius: fullscreen ? 0 : Theme.radius;
+                }
             }
-            if auto-right-on && !fullscreen: Rectangle { width: 4px; }
             for b in right-bars: BarView {
                 edge: 3;
                 data: b;
                 hidden: root.fullscreen;
             }
         }
-        if auto-bottom-on && !fullscreen: Rectangle { height: 4px; }
         for b in bottom-bars: BarView {
             edge: 1;
             data: b;
@@ -188,18 +202,20 @@ export component MainWindow inherits Window {
     // Address suggestions
     property <bool> sugg-shown: Overlay.sugg-open && Bridge.address-focused && Bridge.suggestions.length > 0;
     property <length> sugg-h: Bridge.suggestions.length * 34px + 8px;
+    property <length> sugg-w: min(root.width - 8px, max(Overlay.addr-w, 480px));
+    property <length> sugg-x: max(4px, min(Overlay.addr-x, root.width - sugg-w - 4px));
     Hole {
         name: "suggest";
         on: sugg-shown;
-        hx: Overlay.addr-x;
+        hx: sugg-x;
         hy: Overlay.addr-y;
-        hw: max(Overlay.addr-w, 320px);
+        hw: sugg-w;
         hh: sugg-h;
     }
     if sugg-shown: Popup {
-        x: Overlay.addr-x;
+        x: sugg-x;
         y: Overlay.addr-y;
-        width: max(Overlay.addr-w, 320px);
+        width: sugg-w;
         height: sugg-h;
         VerticalLayout {
             padding: 4px;
@@ -240,7 +256,7 @@ export component MainWindow inherits Window {
 
     // Main menu
     property <length> menu-w: 240px;
-    property <length> menu-h: 7 * 30px + 2 * 9px + 8px;
+    property <length> menu-h: 9 * 30px + 3 * 9px + 8px;
     property <length> menu-left: max(4px, Overlay.menu-x - menu-w);
     Hole {
         name: "menu";
@@ -262,6 +278,9 @@ export component MainWindow inherits Window {
             Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.border; } }
             MenuRow { label: "찾기"; keys: "Ctrl+F"; clicked => { Overlay.menu-open = false; Bridge.menu("find"); } }
             MenuRow { label: "개발자 도구"; keys: "F12"; clicked => { Overlay.menu-open = false; Bridge.menu("devtools"); } }
+            Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.border; } }
+            MenuRow { label: Bridge.compact ? "컴팩트 모드 끄기" : "컴팩트 모드 (막대 숨기기)"; keys: "Ctrl+Alt+C"; clicked => { Overlay.menu-open = false; Bridge.menu("compact"); } }
+            MenuRow { label: Bridge.tabs-top ? "탭을 옆으로 (사이드바)" : "탭을 위로"; clicked => { Overlay.menu-open = false; Bridge.menu("tabside"); } }
             Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.border; } }
             MenuRow { label: "설정"; clicked => { Overlay.menu-open = false; Bridge.menu("settings"); } }
             MenuRow { label: "UI 팩 폴더 열기"; clicked => { Overlay.menu-open = false; Bridge.menu("packdir"); } }

@@ -31,6 +31,12 @@ pub struct Settings {
     pub adblock: bool,
     pub animations: bool,
     pub restore_session: bool,
+    /// Built-in layout when no pack `layout.json`: `"sidebar"` (default) or `"top"`.
+    pub tab_layout: String,
+    /// Compact mode: bars hide until the mouse touches the window edge.
+    pub compact: bool,
+    /// Tab sidebar width chosen by dragging its edge (None: the layout's own size).
+    pub sidebar_width: Option<u32>,
 }
 
 impl Default for Settings {
@@ -42,6 +48,9 @@ impl Default for Settings {
             adblock: true,
             animations: true,
             restore_session: true,
+            tab_layout: "sidebar".into(),
+            compact: false,
+            sidebar_width: None,
         }
     }
 }

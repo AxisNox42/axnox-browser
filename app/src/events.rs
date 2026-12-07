@@ -22,6 +22,8 @@ pub enum Ev {
     Menu(String),
     Hole(String, Option<[f32; 4]>),
     ContentChanged,
+    /// The tab sidebar's edge was dropped at this width; `true` if it was the slide-in panel.
+    SideResized(f32, bool),
     DismissNotice,
     Key(Shortcut),
     Page(TabId, PageEv),
@@ -40,6 +42,7 @@ pub enum Shortcut {
     TabAt(usize),
     LastTab,
     Settings,
+    Compact,
 }
 
 #[derive(Debug, Clone)]
@@ -54,6 +57,8 @@ pub enum PageEv {
     FormDirty(bool),
     Focused,
     Ipc(String),
+    /// Shows a new page even if it has not finished loading (fallback timer).
+    Reveal,
 }
 
 thread_local! {

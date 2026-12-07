@@ -1,10 +1,9 @@
 //! Puts the UI pack (layout + theme) and the tab list onto the Slint window.
-use crate::{BarData, MainWindow, SuggestData, TabData, Theme};
+use crate::{BarData, Bridge, MainWindow, RowData, SuggestData, TabData, Theme};
 use axnox_browser::history::Suggestion;
-use axnox_browser::layout::{Bar, BarMode, Edge, Item, Layout};
-use axnox_browser::pack::UiConfig;
+use axnox_browser::layout::{rows, Bar, BarMode, Edge, Item, Layout};
 use axnox_browser::tabs::{Tab, TabState};
-use axnox_browser::theme::Rgb;
+use axnox_browser::theme::{Rgb, Theme as ThemeCfg};
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 
@@ -26,7 +25,15 @@ fn item_code(i: Item) -> i32 {
     }
 }
 
-fn bar_data(b: &Bar) -> BarData {
+fn bar_data(b: &Bar, vertical: bool) -> BarData {
+    let rows: Vec<RowData> = rows(&b.items, vertical)
+        .iter()
+        .map(|r| RowData {
+            items: ModelRc::new(VecModel::from(r.items.iter().map(|&i| item_code(i)).collect::<Vec<_>>())),
+            tabs_plus: r.tabs_plus,
+            stretch: r.stretches(),
+        })
+        .collect();
     BarData {
         size: b.size as f32,
         mode: match b.mode {
@@ -34,14 +41,16 @@ fn bar_data(b: &Bar) -> BarData {
             BarMode::Collapsed => 1,
             BarMode::AutoHide => 2,
         },
-        items: ModelRc::new(VecModel::from(b.items.iter().map(|&i| item_code(i)).collect::<Vec<_>>())),
+        rows: ModelRc::new(VecModel::from(rows)),
+        has_address: b.items.contains(&Item::Address),
+        resizable: vertical && b.items.contains(&Item::Tabs),
     }
 }
 
 /// Bars that take layout space, in screen order (outer first for top/left; the model
 /// for bottom/right is reversed so the outer bar is drawn last, at the edge).
 fn fixed_bars(l: &Layout, e: Edge) -> ModelRc<BarData> {
-    let mut v: Vec<BarData> = l.bars(e).iter().filter(|b| b.mode != BarMode::AutoHide).map(bar_data).collect();
+    let mut v: Vec<BarData> = l.bars(e).iter().filter(|b| b.mode != BarMode::AutoHide).map(|b| bar_data(b, e.vertical())).collect();
     if matches!(e, Edge::Bottom | Edge::Right) {
         v.reverse();
     }
@@ -59,11 +68,10 @@ fn auto_bar(l: &Layout, e: Edge) -> Option<BarData> {
         mode: BarMode::AutoHide,
         items: autos.iter().flat_map(|b| b.items.iter().copied()).collect(),
     };
-    Some(bar_data(&merged))
+    Some(bar_data(&merged, e.vertical()))
 }
 
-pub fn apply(ui: &MainWindow, cfg: &UiConfig, animations: bool) {
-    let t = &cfg.theme;
+pub fn apply_theme(ui: &MainWindow, t: &ThemeCfg, animations: bool) {
     let th = ui.global::<Theme>();
     th.set_bg(color(t.bg));
     th.set_s1(color(t.s1));
@@ -81,8 +89,13 @@ pub fn apply(ui: &MainWindow, cfg: &UiConfig, animations: bool) {
     th.set_font(t.font.as_str().into());
     th.set_density(t.density);
     th.set_anim(if animations { 150 } else { 0 });
+}
 
-    let l = &cfg.layout;
+/// Puts the bars of `l` on the window. `tabs_top` tells the menu which preset is in use.
+pub fn apply_layout(ui: &MainWindow, l: &Layout, compact: bool, tabs_top: bool) {
+    let br = ui.global::<Bridge>();
+    br.set_compact(compact);
+    br.set_tabs_top(tabs_top);
     ui.set_top_bars(fixed_bars(l, Edge::Top));
     ui.set_bottom_bars(fixed_bars(l, Edge::Bottom));
     ui.set_left_bars(fixed_bars(l, Edge::Left));

@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone)]
 pub struct UiConfig {
     pub layout: Layout,
+    /// `layout` came from the pack's `layout.json` (else it is the built-in default).
+    pub layout_from_pack: bool,
     pub theme: Theme,
     /// Korean messages, each prefixed with the file name (`layout.json: ...`).
     pub warnings: Vec<String>,
@@ -23,6 +25,7 @@ pub fn pack_dir() -> Option<PathBuf> {
 pub fn load_ui(dir: Option<&Path>, safe_env: bool) -> UiConfig {
     let mut cfg = UiConfig {
         layout: Layout::default_layout(),
+        layout_from_pack: false,
         theme: Theme::v2_default(),
         warnings: Vec::new(),
         source: None,
@@ -34,6 +37,7 @@ pub fn load_ui(dir: Option<&Path>, safe_env: bool) -> UiConfig {
     if let Ok(text) = std::fs::read_to_string(dir.join("layout.json")) {
         let (l, w) = parse_layout(&text);
         cfg.layout = l;
+        cfg.layout_from_pack = true;
         cfg.warnings.extend(w.into_iter().map(|m| format!("layout.json: {m}")));
         cfg.source = Some(dir.to_path_buf());
     }

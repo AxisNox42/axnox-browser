@@ -8,6 +8,26 @@ use serde_json::Value;
 pub const LAYOUT_VERSION: u64 = 1;
 pub const MIN_BAR: u32 = 24;
 pub const MAX_BAR: u32 = 600;
+/// Width range of a side bar that holds the tab list (logical px).
+pub const SIDE_MIN: u32 = 180;
+pub const SIDE_MAX: u32 = 480;
+
+/// What dragging the tab sidebar's edge to `width` means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SideDrag {
+    /// Keep the sidebar, this wide (clamped to SIDE_MIN..=SIDE_MAX).
+    Width(u32),
+    /// Narrower than SIDE_MIN: the sidebar leaves the layout and only slides in on hover.
+    Collapse,
+}
+
+pub fn side_drag(width: f32) -> SideDrag {
+    if !width.is_finite() || width < SIDE_MIN as f32 {
+        SideDrag::Collapse
+    } else {
+        SideDrag::Width((width.round() as u32).min(SIDE_MAX))
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edge {
@@ -86,19 +106,74 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Tab row on top, toolbar under it.
+    /// The default: one sidebar on the left with the toolbar row, the address box, a
+    /// "new tab" row and the vertical tab list (Zen/Arc style).
     pub fn default_layout() -> Layout {
         Layout {
+            left: vec![Bar {
+                size: 260,
+                mode: BarMode::Fixed,
+                items: vec![
+                    Item::Back,
+                    Item::Forward,
+                    Item::Reload,
+                    Item::Spacer,
+                    Item::Menu,
+                    Item::Address,
+                    Item::NewTab,
+                    Item::Tabs,
+                ],
+            }],
+            ..Layout::default()
+        }
+    }
+
+    /// Classic: tab row on top (new tab button right after the last tab), toolbar under it.
+    pub fn top_tabs_layout() -> Layout {
+        Layout {
             top: vec![
-                Bar { size: 36, mode: BarMode::Fixed, items: vec![Item::Tabs, Item::NewTab] },
+                Bar { size: 40, mode: BarMode::Fixed, items: vec![Item::Tabs, Item::NewTab] },
                 Bar {
-                    size: 40,
+                    size: 42,
                     mode: BarMode::Fixed,
                     items: vec![Item::Back, Item::Forward, Item::Reload, Item::Address, Item::Menu],
                 },
             ],
             ..Layout::default()
         }
+    }
+
+    /// A built-in layout by name: `"top"` is [`Layout::top_tabs_layout`], anything else the sidebar.
+    pub fn preset(name: &str) -> Layout {
+        match name {
+            "top" => Layout::top_tabs_layout(),
+            _ => Layout::default_layout(),
+        }
+    }
+
+    /// Sets the width of the side bars that hold the tab list (clamped to SIDE_MIN..=SIDE_MAX).
+    pub fn with_side_width(&self, w: u32) -> Layout {
+        let mut l = self.clone();
+        let w = w.clamp(SIDE_MIN, SIDE_MAX);
+        for e in [Edge::Left, Edge::Right] {
+            for b in l.bars_mut(e) {
+                if b.items.contains(&Item::Tabs) {
+                    b.size = w;
+                }
+            }
+        }
+        l
+    }
+
+    /// Compact mode: every bar slides in from its edge only when the mouse touches it.
+    pub fn compacted(&self) -> Layout {
+        let mut l = self.clone();
+        for e in Edge::ALL {
+            for b in l.bars_mut(e) {
+                b.mode = BarMode::AutoHide;
+            }
+        }
+        l
     }
 
     pub fn bars(&self, e: Edge) -> &[Bar] {
@@ -215,4 +290,78 @@ fn parse_bar(v: &Value, at: &str, seen_tabs: &mut bool, warn: &mut Vec<String>) 
         }
     }
     Some(Bar { size, mode, items })
+}
+
+/// The layout the window uses: the pack's `layout.json` if there is one, else the preset
+/// chosen in settings; compact mode hides every bar until the mouse touches its edge.
+pub fn effective(pack: Option<&Layout>, preset: &str, compact: bool, side_width: Option<u32>) -> Layout {
+    let mut l = pack.cloned().unwrap_or_else(|| Layout::preset(preset));
+    if let Some(w) = side_width {
+        l = l.with_side_width(w);
+    }
+    if compact {
+        l.compacted()
+    } else {
+        l
+    }
+}
+
+/// One line of parts inside a bar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub items: Vec<Item>,
+    /// Horizontal tab strip draws the new tab button right after its last tab.
+    pub tabs_plus: bool,
+}
+
+impl Row {
+    /// Takes the spare length of the bar (tab list, or a row of only spacers).
+    pub fn stretches(&self) -> bool {
+        self.items.contains(&Item::Tabs) || self.items.iter().all(|&i| i == Item::Spacer)
+    }
+}
+
+fn small(i: Item) -> bool {
+    matches!(i, Item::Back | Item::Forward | Item::Reload | Item::Panels | Item::Menu | Item::Spacer)
+}
+
+/// How a bar's parts are laid out. A horizontal bar is one row; `newtab` right after `tabs`
+/// moves into the tab strip. A vertical bar stacks rows: runs of buttons (and spacers between
+/// them) share a row, while the tab list, the address box and "new tab" get a row each.
+pub fn rows(items: &[Item], vertical: bool) -> Vec<Row> {
+    if !vertical {
+        let mut v = Vec::new();
+        let mut plus = false;
+        for (i, &it) in items.iter().enumerate() {
+            if it == Item::NewTab && i > 0 && items[i - 1] == Item::Tabs {
+                plus = true;
+                continue;
+            }
+            v.push(it);
+        }
+        return vec![Row { items: v, tabs_plus: plus }];
+    }
+    let mut out: Vec<Row> = Vec::new();
+    let mut run: Vec<Item> = Vec::new();
+    let flush = |run: &mut Vec<Item>, out: &mut Vec<Row>| {
+        if run.is_empty() {
+            return;
+        }
+        if run.iter().all(|&i| i == Item::Spacer) {
+            out.push(Row { items: vec![Item::Spacer], tabs_plus: false });
+        } else {
+            out.push(Row { items: std::mem::take(run), tabs_plus: false });
+        }
+        run.clear();
+    };
+    for &it in items {
+        if small(it) {
+            run.push(it);
+        } else {
+            flush(&mut run, &mut out);
+            out.push(Row { items: vec![it], tabs_plus: false });
+        }
+    }
+    flush(&mut run, &mut out);
+    out
 }

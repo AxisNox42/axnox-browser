@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 //! AxNox Browser: Slint chrome + WebView2 pages.
+mod adblock;
 mod browser;
 mod chrome;
 mod eco;
@@ -68,7 +69,14 @@ fn main() -> Result<(), slint::PlatformError> {
 
     log::init(&data);
     let ui = MainWindow::new()?;
-    chrome::apply(&ui, &ui_cfg, settings.animations);
+    chrome::apply_theme(&ui, &ui_cfg.theme, settings.animations);
+    let pack_layout = ui_cfg.layout_from_pack.then(|| ui_cfg.layout.clone());
+    chrome::apply_layout(
+        &ui,
+        &browser::window_layout(pack_layout.as_ref(), &settings),
+        settings.compact,
+        settings.tab_layout == "top",
+    );
     let mut notices: Vec<String> = settings_warn.into_iter().collect();
     if !ui_cfg.warnings.is_empty() {
         notices.push(format!("UI 팩 경고 {}개 — 설정에서 볼 수 있습니다. {}", ui_cfg.warnings.len(), ui_cfg.warnings[0]));
@@ -92,16 +100,17 @@ fn main() -> Result<(), slint::PlatformError> {
     br.on_menu(|c| push(Ev::Menu(c.to_string())));
     br.on_panels(|| {});
     br.on_hole(|name, on, x, y, w, h| push(Ev::Hole(name.to_string(), on.then_some([x, y, w, h]))));
+    br.on_side_resized(|w, floating| push(Ev::SideResized(w, floating)));
     ui.on_content_changed(|| push(Ev::ContentChanged));
     ui.on_dismiss_notice(|| push(Ev::DismissNotice));
 
     ui.show()?;
 
-    let engine = webview::Engine::new(web_data, None);
+    let engine = webview::Engine::new(web_data);
     let b = Rc::new(RefCell::new(Browser::new(
         &ui,
         engine,
-        Options { data: data.clone(), settings: settings.clone(), policy_scale: a.policy_scale },
+        Options { data: data.clone(), settings: settings.clone(), policy_scale: a.policy_scale, pack_layout },
     )));
     {
         let b2 = b.clone();
@@ -117,7 +126,7 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let b2 = b.clone();
         let w = ui.as_weak();
-        let bg = ui_cfg.theme.bg;
+        let bg = ui_cfg.theme.s1;
         let urls = a.urls.clone();
         let restore = settings.restore_session;
         platform::when_window_ready(ui.as_weak(), move |h| {

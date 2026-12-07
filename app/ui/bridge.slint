@@ -1,0 +1,74 @@
+// Everything the Rust side sets or listens to. Item kinds: 0 tabs, 1 address, 2 back,
+// 3 forward, 4 reload, 5 newtab, 6 panels, 7 spacer, 8 menu.
+// Tab state: 0 live, 1 frozen, 2 discarded.
+
+export struct TabData {
+    id: int,
+    title: string,
+    host: string,
+    pinned: bool,
+    state: int,
+    audible: bool,
+    loading: bool,
+}
+
+export struct BarData {
+    size: length,
+    // 0 fixed, 1 collapsed, 2 autohide
+    mode: int,
+    items: [int],
+}
+
+export struct SuggestData {
+    url: string,
+    title: string,
+}
+
+export global Bridge {
+    in property <[TabData]> tabs;
+    in property <int> active-id: -1;
+    in-out property <string> address;
+    in property <bool> loading;
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    in property <[SuggestData]> suggestions;
+    out property <bool> address-focused;
+
+    callback back();
+    callback forward();
+    callback reload();
+    callback stop();
+    callback new-tab();
+    callback close-tab(int);
+    callback activate-tab(int);
+    callback move-tab(int, int);
+    callback pin-tab(int, bool);
+    callback submit(string);
+    callback typing(string);
+    callback address-focus(bool);
+    callback menu(string);
+    callback panels();
+    // An overlay drawn over the page area: Rust cuts a hole in the web view there.
+    callback hole(string, bool, length, length, length, length);
+}
+
+// Where overlays open. Written by the part that opens them.
+export global Overlay {
+    in-out property <bool> sugg-open;
+    in-out property <int> sugg-index: -1;
+    in-out property <length> addr-x;
+    in-out property <length> addr-y;
+    in-out property <length> addr-w;
+
+    in-out property <bool> menu-open;
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
+
+    in-out property <int> tab-menu-id: -1;
+    in-out property <bool> tab-menu-pinned;
+    in-out property <length> tab-menu-x;
+    in-out property <length> tab-menu-y;
+
+    // Bumped by Rust to move keyboard focus to the address box.
+    in-out property <int> focus-address;
+}

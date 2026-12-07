@@ -1,7 +1,149 @@
 #![windows_subsystem = "windows"]
+//! AxNox Browser: Slint chrome + WebView2 pages.
+mod browser;
+mod chrome;
+mod eco;
+mod events;
+mod log;
+mod lean;
+mod pages;
+mod platform;
+mod settings_ipc;
+mod webview;
+
 slint::include_modules!();
 
+use axnox_browser::pack::{load_ui, pack_dir};
+use axnox_browser::store::{data_dir, load_json, load_session, Settings};
+use browser::{Browser, Options};
+use events::{push, Ev};
+use slint::ComponentHandle;
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+thread_local! {
+    pub static PACK_WARNINGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+struct Args {
+    ui_dir: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+    policy_scale: u64,
+    urls: Vec<String>,
+}
+
+/// `--ui-dir <dir>` and `--data-dir <dir>` (tests use their own folders),
+/// `--policy-scale <n>` (freeze/discard n times sooner), then URLs to open.
+fn args() -> Args {
+    let mut a = Args { ui_dir: None, data_dir: None, policy_scale: 1, urls: vec![] };
+    let mut it = std::env::args().skip(1);
+    while let Some(x) = it.next() {
+        match x.as_str() {
+            "--ui-dir" => a.ui_dir = it.next().map(PathBuf::from),
+            "--data-dir" => a.data_dir = it.next().map(PathBuf::from),
+            "--policy-scale" => a.policy_scale = it.next().and_then(|v| v.parse().ok()).unwrap_or(1),
+            _ => a.urls.push(x),
+        }
+    }
+    a
+}
+
+fn local_data() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("AxNox Browser"))
+}
+
 fn main() -> Result<(), slint::PlatformError> {
+    let a = args();
+    slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select()?;
+
+    let data = a.data_dir.clone().or_else(data_dir).unwrap_or_else(|| PathBuf::from("."));
+    let web_data = match &a.data_dir {
+        Some(d) => d.join("WebView2"),
+        None => local_data().map(|d| d.join("WebView2")).unwrap_or_else(|| data.join("WebView2")),
+    };
+    let (settings, settings_warn): (Settings, _) = load_json(&data.join("settings.json"));
+    let ui_cfg = load_ui(a.ui_dir.clone().or_else(pack_dir).as_deref(), std::env::var_os("AXNOX_UI_SAFE").is_some());
+    PACK_WARNINGS.with(|w| *w.borrow_mut() = ui_cfg.warnings.clone());
+
+    log::init(&data);
     let ui = MainWindow::new()?;
-    ui.run()
+    chrome::apply(&ui, &ui_cfg, settings.animations);
+    let mut notices: Vec<String> = settings_warn.into_iter().collect();
+    if !ui_cfg.warnings.is_empty() {
+        notices.push(format!("UI 팩 경고 {}개 — 설정에서 볼 수 있습니다. {}", ui_cfg.warnings.len(), ui_cfg.warnings[0]));
+    }
+    ui.set_notice(notices.join(" · ").into());
+
+    // Chrome → queue
+    let br = ui.global::<Bridge>();
+    br.on_back(|| push(Ev::Back));
+    br.on_forward(|| push(Ev::Forward));
+    br.on_reload(|| push(Ev::Reload));
+    br.on_stop(|| push(Ev::Stop));
+    br.on_new_tab(|| push(Ev::NewTab));
+    br.on_close_tab(|id| push(Ev::CloseTab(id as u64)));
+    br.on_activate_tab(|id| push(Ev::ActivateTab(id as u64)));
+    br.on_move_tab(|id, i| push(Ev::MoveTab(id as u64, i.max(0) as usize)));
+    br.on_pin_tab(|id, on| push(Ev::PinTab(id as u64, on)));
+    br.on_submit(|t| push(Ev::Submit(t.to_string())));
+    br.on_typing(|t| push(Ev::Typing(t.to_string())));
+    br.on_address_focus(|on| push(Ev::AddressFocus(on)));
+    br.on_menu(|c| push(Ev::Menu(c.to_string())));
+    br.on_panels(|| {});
+    br.on_hole(|name, on, x, y, w, h| push(Ev::Hole(name.to_string(), on.then_some([x, y, w, h]))));
+    ui.on_content_changed(|| push(Ev::ContentChanged));
+    ui.on_dismiss_notice(|| push(Ev::DismissNotice));
+
+    ui.show()?;
+
+    let engine = webview::Engine::new(web_data, None);
+    let b = Rc::new(RefCell::new(Browser::new(
+        &ui,
+        engine,
+        Options { data: data.clone(), settings: settings.clone(), policy_scale: a.policy_scale },
+    )));
+    {
+        let b2 = b.clone();
+        events::set_handler(move |ev| match b2.try_borrow_mut() {
+            Ok(mut b) => {
+                b.handle(ev);
+                true
+            }
+            Err(_) => false,
+        });
+    }
+    // The native window is reachable only once the event loop runs.
+    {
+        let b2 = b.clone();
+        let w = ui.as_weak();
+        let bg = ui_cfg.theme.bg;
+        let urls = a.urls.clone();
+        let restore = settings.restore_session;
+        platform::when_window_ready(ui.as_weak(), move |h| {
+            let Some(ui) = w.upgrade() else { return };
+            platform::style_title_bar(h, (bg.0, bg.1, bg.2));
+            let mut bm = b2.borrow_mut();
+            let (session, warn) = if restore { load_session(&data.join("session.json")) } else { Default::default() };
+            if let Some(w) = warn {
+                ui.set_notice(w.into());
+            }
+            bm.restore(&session);
+            for u in &urls {
+                bm.open_tab(u, false, true);
+            }
+        });
+    }
+
+    {
+        let b2 = b.clone();
+        ui.window().on_close_requested(move || {
+            b2.borrow_mut().shutdown();
+            let _ = slint::quit_event_loop();
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+    slint::run_event_loop()?;
+    b.borrow_mut().shutdown();
+    Ok(())
 }

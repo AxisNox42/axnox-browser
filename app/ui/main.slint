@@ -1,6 +1,316 @@
+import { Theme, Icons } from "theme.slint";
+import { Bridge, Overlay, TabData, BarData, SuggestData } from "bridge.slint";
+import { BarView, AutoBar, Hole, IconButton } from "parts.slint";
+
+export { Theme, Bridge, Overlay, TabData, BarData, SuggestData }
+
+component MenuRow inherits Rectangle {
+    in property <string> label;
+    in property <string> keys;
+    in property <bool> danger;
+    callback clicked();
+    height: 30px;
+    border-radius: 6px;
+    background: ta.has-hover ? Theme.s3 : transparent;
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Text {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            text: label;
+            color: danger ? Theme.danger : Theme.text;
+            font-size: Theme.font-size;
+        }
+        Text {
+            vertical-alignment: center;
+            text: keys;
+            color: Theme.text3;
+            font-size: Theme.small;
+        }
+    }
+}
+
+component Popup inherits Rectangle {
+    background: Theme.s2;
+    border-radius: Theme.radius + 2px;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #00000090;
+}
+
 export component MainWindow inherits Window {
-    title: "AxNox Browser";
-    preferred-width: 1200px;
-    preferred-height: 800px;
-    background: #121315;
+    in property <string> win-title: "AxNox Browser";
+    title: win-title;
+    preferred-width: 1280px;
+    preferred-height: 820px;
+    min-width: 480px;
+    min-height: 320px;
+    background: Theme.bg;
+    default-font-family: Theme.font;
+
+    in property <[BarData]> top-bars;
+    in property <[BarData]> bottom-bars;
+    in property <[BarData]> left-bars;
+    in property <[BarData]> right-bars;
+    in property <bool> auto-top-on;
+    in property <bool> auto-bottom-on;
+    in property <bool> auto-left-on;
+    in property <bool> auto-right-on;
+    in property <BarData> auto-top;
+    in property <BarData> auto-bottom;
+    in property <BarData> auto-left;
+    in property <BarData> auto-right;
+    in property <bool> fullscreen;
+    in property <string> notice;
+
+    // The page area, in logical pixels relative to the window.
+    out property <length> cx: content.absolute-position.x;
+    out property <length> cy: content.absolute-position.y;
+    out property <length> cw: content.width;
+    out property <length> ch: content.height;
+    callback content-changed();
+    changed cx => { content-changed(); }
+    changed cy => { content-changed(); }
+    changed cw => { content-changed(); }
+    changed ch => { content-changed(); }
+
+    callback dismiss-notice();
+
+    VerticalLayout {
+        for b in top-bars: BarView {
+            edge: 0;
+            data: b;
+            hidden: root.fullscreen;
+        }
+        if auto-top-on && !fullscreen: Rectangle { height: 4px; }
+        if notice != "" && !fullscreen: Rectangle {
+            height: 30px;
+            background: Theme.s2;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 4px;
+                Text {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    text: notice;
+                    color: Theme.text2;
+                    font-size: Theme.small;
+                }
+                IconButton {
+                    box: 26px;
+                    icon: Icons.close;
+                    clicked => { root.dismiss-notice(); }
+                }
+            }
+        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            for b in left-bars: BarView {
+                edge: 2;
+                data: b;
+                hidden: root.fullscreen;
+            }
+            if auto-left-on && !fullscreen: Rectangle { width: 4px; }
+            content := Rectangle {
+                horizontal-stretch: 1;
+            }
+            if auto-right-on && !fullscreen: Rectangle { width: 4px; }
+            for b in right-bars: BarView {
+                edge: 3;
+                data: b;
+                hidden: root.fullscreen;
+            }
+        }
+        if auto-bottom-on && !fullscreen: Rectangle { height: 4px; }
+        for b in bottom-bars: BarView {
+            edge: 1;
+            data: b;
+            hidden: root.fullscreen;
+        }
+    }
+
+    if auto-left-on && !fullscreen: AutoBar {
+        edge: 2;
+        data: auto-left;
+        win-w: root.width;
+        win-h: root.height;
+        area-x: cx;
+        area-y: cy;
+        area-w: cw;
+        area-h: ch;
+    }
+    if auto-right-on && !fullscreen: AutoBar {
+        edge: 3;
+        data: auto-right;
+        win-w: root.width;
+        win-h: root.height;
+        area-x: cx;
+        area-y: cy;
+        area-w: cw;
+        area-h: ch;
+    }
+    if auto-top-on && !fullscreen: AutoBar {
+        edge: 0;
+        data: auto-top;
+        win-w: root.width;
+        win-h: root.height;
+        area-x: cx;
+        area-y: cy;
+        area-w: cw;
+        area-h: ch;
+    }
+    if auto-bottom-on && !fullscreen: AutoBar {
+        edge: 1;
+        data: auto-bottom;
+        win-w: root.width;
+        win-h: root.height;
+        area-x: cx;
+        area-y: cy;
+        area-w: cw;
+        area-h: ch;
+    }
+
+    // Click anywhere outside an open menu closes it.
+    if Overlay.menu-open || Overlay.tab-menu-id >= 0 || (Overlay.sugg-open && Bridge.suggestions.length > 0): TouchArea {
+        clicked => {
+            Overlay.menu-open = false;
+            Overlay.tab-menu-id = -1;
+            Overlay.sugg-open = false;
+        }
+    }
+
+    // Address suggestions
+    property <bool> sugg-shown: Overlay.sugg-open && Bridge.address-focused && Bridge.suggestions.length > 0;
+    property <length> sugg-h: Bridge.suggestions.length * 34px + 8px;
+    Hole {
+        name: "suggest";
+        on: sugg-shown;
+        hx: Overlay.addr-x;
+        hy: Overlay.addr-y;
+        hw: max(Overlay.addr-w, 320px);
+        hh: sugg-h;
+    }
+    if sugg-shown: Popup {
+        x: Overlay.addr-x;
+        y: Overlay.addr-y;
+        width: max(Overlay.addr-w, 320px);
+        height: sugg-h;
+        VerticalLayout {
+            padding: 4px;
+            for s[i] in Bridge.suggestions: Rectangle {
+                height: 34px;
+                border-radius: 6px;
+                background: i == Overlay.sugg-index || sta.has-hover ? Theme.s3 : transparent;
+                sta := TouchArea {
+                    clicked => {
+                        Overlay.sugg-open = false;
+                        Bridge.submit(s.url);
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    Text {
+                        vertical-alignment: center;
+                        overflow: elide;
+                        max-width: 300px;
+                        text: s.title == "" ? s.url : s.title;
+                        color: Theme.text;
+                        font-size: Theme.font-size;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        text: s.url;
+                        color: Theme.text3;
+                        font-size: Theme.small;
+                    }
+                }
+            }
+        }
+    }
+
+    // Main menu
+    property <length> menu-w: 240px;
+    property <length> menu-h: 7 * 30px + 2 * 9px + 8px;
+    property <length> menu-left: max(4px, Overlay.menu-x - menu-w);
+    Hole {
+        name: "menu";
+        on: Overlay.menu-open;
+        hx: menu-left;
+        hy: Overlay.menu-y;
+        hw: menu-w;
+        hh: menu-h;
+    }
+    if Overlay.menu-open: Popup {
+        x: menu-left;
+        y: Overlay.menu-y;
+        width: menu-w;
+        height: menu-h;
+        VerticalLayout {
+            padding: 4px;
+            MenuRow { label: "새 탭"; keys: "Ctrl+T"; clicked => { Overlay.menu-open = false; Bridge.menu("newtab"); } }
+            MenuRow { label: "닫은 탭 다시 열기"; keys: "Ctrl+Shift+T"; clicked => { Overlay.menu-open = false; Bridge.menu("reopen"); } }
+            Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.border; } }
+            MenuRow { label: "찾기"; keys: "Ctrl+F"; clicked => { Overlay.menu-open = false; Bridge.menu("find"); } }
+            MenuRow { label: "개발자 도구"; keys: "F12"; clicked => { Overlay.menu-open = false; Bridge.menu("devtools"); } }
+            Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.border; } }
+            MenuRow { label: "설정"; clicked => { Overlay.menu-open = false; Bridge.menu("settings"); } }
+            MenuRow { label: "UI 팩 폴더 열기"; clicked => { Overlay.menu-open = false; Bridge.menu("packdir"); } }
+            MenuRow { label: "종료"; clicked => { Overlay.menu-open = false; Bridge.menu("quit"); } }
+        }
+    }
+
+    // Tab context menu
+    property <length> tmenu-w: 200px;
+    property <length> tmenu-h: 3 * 30px + 8px;
+    property <bool> tmenu-pinned: Overlay.tab-menu-pinned;
+    Hole {
+        name: "tabmenu";
+        on: Overlay.tab-menu-id >= 0;
+        hx: min(Overlay.tab-menu-x, root.width - tmenu-w - 4px);
+        hy: Overlay.tab-menu-y;
+        hw: tmenu-w;
+        hh: tmenu-h;
+    }
+    if Overlay.tab-menu-id >= 0: Popup {
+        x: min(Overlay.tab-menu-x, root.width - tmenu-w - 4px);
+        y: Overlay.tab-menu-y;
+        width: tmenu-w;
+        height: tmenu-h;
+        VerticalLayout {
+            padding: 4px;
+            MenuRow {
+                label: tmenu-pinned ? "고정 해제" : "탭 고정";
+                clicked => {
+                    Bridge.pin-tab(Overlay.tab-menu-id, !tmenu-pinned);
+                    Overlay.tab-menu-id = -1;
+                }
+            }
+            MenuRow {
+                label: "새로 고침";
+                clicked => {
+                    Bridge.activate-tab(Overlay.tab-menu-id);
+                    Bridge.reload();
+                    Overlay.tab-menu-id = -1;
+                }
+            }
+            MenuRow {
+                label: "탭 닫기";
+                keys: "Ctrl+W";
+                clicked => {
+                    Bridge.close-tab(Overlay.tab-menu-id);
+                    Overlay.tab-menu-id = -1;
+                }
+            }
+        }
+    }
 }

@@ -1,0 +1,140 @@
+//! Puts the UI pack (layout + theme) and the tab list onto the Slint window.
+use crate::{BarData, MainWindow, SuggestData, TabData, Theme};
+use axnox_browser::history::Suggestion;
+use axnox_browser::layout::{Bar, BarMode, Edge, Item, Layout};
+use axnox_browser::pack::UiConfig;
+use axnox_browser::tabs::{Tab, TabState};
+use axnox_browser::theme::Rgb;
+use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
+use std::rc::Rc;
+
+fn color(c: Rgb) -> Color {
+    Color::from_rgb_u8(c.0, c.1, c.2)
+}
+
+fn item_code(i: Item) -> i32 {
+    match i {
+        Item::Tabs => 0,
+        Item::Address => 1,
+        Item::Back => 2,
+        Item::Forward => 3,
+        Item::Reload => 4,
+        Item::NewTab => 5,
+        Item::Panels => 6,
+        Item::Spacer => 7,
+        Item::Menu => 8,
+    }
+}
+
+fn bar_data(b: &Bar) -> BarData {
+    BarData {
+        size: b.size as f32,
+        mode: match b.mode {
+            BarMode::Fixed => 0,
+            BarMode::Collapsed => 1,
+            BarMode::AutoHide => 2,
+        },
+        items: ModelRc::new(VecModel::from(b.items.iter().map(|&i| item_code(i)).collect::<Vec<_>>())),
+    }
+}
+
+/// Bars that take layout space, in screen order (outer first for top/left; the model
+/// for bottom/right is reversed so the outer bar is drawn last, at the edge).
+fn fixed_bars(l: &Layout, e: Edge) -> ModelRc<BarData> {
+    let mut v: Vec<BarData> = l.bars(e).iter().filter(|b| b.mode != BarMode::AutoHide).map(bar_data).collect();
+    if matches!(e, Edge::Bottom | Edge::Right) {
+        v.reverse();
+    }
+    ModelRc::new(VecModel::from(v))
+}
+
+/// All auto-hide bars of an edge merged into one (largest size, items in order).
+fn auto_bar(l: &Layout, e: Edge) -> Option<BarData> {
+    let autos: Vec<&Bar> = l.bars(e).iter().filter(|b| b.mode == BarMode::AutoHide).collect();
+    if autos.is_empty() {
+        return None;
+    }
+    let merged = Bar {
+        size: autos.iter().map(|b| b.size).max().unwrap_or(40),
+        mode: BarMode::AutoHide,
+        items: autos.iter().flat_map(|b| b.items.iter().copied()).collect(),
+    };
+    Some(bar_data(&merged))
+}
+
+pub fn apply(ui: &MainWindow, cfg: &UiConfig, animations: bool) {
+    let t = &cfg.theme;
+    let th = ui.global::<Theme>();
+    th.set_bg(color(t.bg));
+    th.set_s1(color(t.s1));
+    th.set_s2(color(t.s2));
+    th.set_s3(color(t.s3));
+    th.set_border(color(t.border));
+    th.set_text(color(t.text));
+    th.set_text2(color(t.text2));
+    th.set_text3(color(t.text3));
+    th.set_brand(color(t.brand));
+    th.set_on_brand(color(t.on_brand));
+    th.set_danger(color(t.danger));
+    th.set_focus(color(t.focus));
+    th.set_radius(t.radius as f32);
+    th.set_font(t.font.as_str().into());
+    th.set_density(t.density);
+    th.set_anim(if animations { 150 } else { 0 });
+
+    let l = &cfg.layout;
+    ui.set_top_bars(fixed_bars(l, Edge::Top));
+    ui.set_bottom_bars(fixed_bars(l, Edge::Bottom));
+    ui.set_left_bars(fixed_bars(l, Edge::Left));
+    ui.set_right_bars(fixed_bars(l, Edge::Right));
+    let set = |e: Edge, on: &dyn Fn(bool), data: &dyn Fn(BarData)| match auto_bar(l, e) {
+        Some(b) => {
+            data(b);
+            on(true)
+        }
+        None => on(false),
+    };
+    set(Edge::Top, &|v| ui.set_auto_top_on(v), &|b| ui.set_auto_top(b));
+    set(Edge::Bottom, &|v| ui.set_auto_bottom_on(v), &|b| ui.set_auto_bottom(b));
+    set(Edge::Left, &|v| ui.set_auto_left_on(v), &|b| ui.set_auto_left(b));
+    set(Edge::Right, &|v| ui.set_auto_right_on(v), &|b| ui.set_auto_right(b));
+}
+
+/// The short badge text for a tab: first letter of the site name.
+pub fn badge(url: &str) -> String {
+    let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    host.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default()
+}
+
+pub fn tab_model(tabs: &[Tab], loading: &dyn Fn(u64) -> bool) -> ModelRc<TabData> {
+    let v: Vec<TabData> = tabs
+        .iter()
+        .map(|t| TabData {
+            id: t.id as i32,
+            title: SharedString::from(if !t.title.is_empty() {
+                t.title.as_str()
+            } else if crate::pages::is_newtab(&t.url) {
+                "새 탭"
+            } else {
+                t.url.as_str()
+            }),
+            host: badge(&t.url).into(),
+            pinned: t.pinned,
+            state: match t.state {
+                TabState::Live => 0,
+                TabState::Frozen => 1,
+                TabState::Discarded => 2,
+            },
+            audible: t.audible,
+            loading: loading(t.id),
+        })
+        .collect();
+    ModelRc::new(Rc::new(VecModel::from(v)))
+}
+
+pub fn suggest_model(s: &[Suggestion]) -> ModelRc<SuggestData> {
+    ModelRc::new(VecModel::from(
+        s.iter().map(|x| SuggestData { url: x.url.as_str().into(), title: x.title.as_str().into() }).collect::<Vec<_>>(),
+    ))
+}

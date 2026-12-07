@@ -1,0 +1,438 @@
+import { Theme, Icons } from "theme.slint";
+import { Bridge, Overlay, TabData, BarData } from "bridge.slint";
+
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> enabled: true;
+    in property <length> box: 30px * Theme.density;
+    callback clicked();
+    width: box;
+    height: box;
+    border-radius: Theme.radius;
+    background: !enabled ? transparent : ta.pressed ? Theme.s3 : ta.has-hover ? Theme.s2 : transparent;
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.icon;
+        stroke: root.enabled ? Theme.text2 : Theme.border;
+        stroke-width: 1.8px;
+        stroke-line-cap: round;
+        fill: transparent;
+    }
+}
+
+// Reports an overlay rectangle (window coordinates) so Rust can show it above the page.
+export component Hole {
+    in property <string> name;
+    in property <bool> on;
+    in property <length> hx;
+    in property <length> hy;
+    in property <length> hw;
+    in property <length> hh;
+    function report() { Bridge.hole(name, on, hx, hy, hw, hh); }
+    init => { report(); }
+    changed on => { report(); }
+    changed hx => { report(); }
+    changed hy => { report(); }
+    changed hw => { report(); }
+    changed hh => { report(); }
+}
+
+component TabItem inherits Rectangle {
+    in property <TabData> tab;
+    in property <bool> vertical;
+    in property <bool> active: tab.id == Bridge.active-id;
+    callback drag(length);
+    callback drop(length);
+    property <bool> dragging;
+    border-radius: Theme.radius;
+    background: active ? Theme.s3 : ta.has-hover ? Theme.s2 : transparent;
+    ta := TouchArea {
+        mouse-cursor: default;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
+                Bridge.close-tab(tab.id);
+            } else if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                Overlay.tab-menu-id = tab.id;
+                Overlay.tab-menu-pinned = tab.pinned;
+                Overlay.tab-menu-x = root.absolute-position.x + self.mouse-x;
+                Overlay.tab-menu-y = root.absolute-position.y + self.mouse-y;
+                Overlay.menu-open = false;
+            } else if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                Bridge.activate-tab(tab.id);
+            } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && root.dragging {
+                root.dragging = false;
+                root.drop(vertical ? self.mouse-y - self.pressed-y : self.mouse-x - self.pressed-x);
+            }
+        }
+        moved => {
+            if self.pressed && self.enabled {
+                root.dragging = abs(vertical ? self.mouse-y - self.pressed-y : self.mouse-x - self.pressed-x) > 6px || root.dragging;
+                if root.dragging {
+                    root.drag(vertical ? self.mouse-y - self.pressed-y : self.mouse-x - self.pressed-x);
+                }
+            }
+        }
+    }
+    // pinned marker
+    if tab.pinned: Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: 2px;
+        height: parent.height * 0.5;
+        background: Theme.brand;
+        border-radius: 1px;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 4px;
+        spacing: 6px;
+        Rectangle {
+            width: 18px;
+            height: 18px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 5px;
+            background: tab.state == 0 ? Theme.s2 : transparent;
+            border-width: tab.state == 0 ? 0 : 1px;
+            border-color: Theme.border;
+            Text {
+                text: tab.loading ? "…" : tab.host == "" ? "·" : tab.host;
+                color: tab.state == 0 ? Theme.text2 : Theme.text3;
+                font-size: 10px;
+                font-weight: 600;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+            text: tab.title;
+            color: active ? Theme.text : tab.state == 0 ? Theme.text2 : Theme.text3;
+            font-size: Theme.font-size;
+            font-italic: tab.state == 2;
+        }
+        if tab.audible: Path {
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: Icons.speaker;
+            stroke: Theme.text2;
+            stroke-width: 1.8px;
+            fill: transparent;
+        }
+        if !tab.pinned && (ta.has-hover || active): IconButton {
+            y: (parent.height - self.height) / 2;
+            box: 22px;
+            icon: Icons.close;
+            clicked => { Bridge.close-tab(tab.id); }
+        }
+    }
+}
+
+export component TabStrip inherits Rectangle {
+    in property <bool> vertical;
+    property <int> n: Bridge.tabs.length;
+    property <length> tw: vertical ? self.width : clamp(self.width / max(n, 1), 56px, 220px);
+    property <length> th: vertical ? 32px * Theme.density : self.height;
+    property <int> drag-id: -1;
+    property <length> drag-d;
+    clip: true;
+    min-width: vertical ? 40px : 100px;
+    min-height: vertical ? 60px : 24px;
+    Flickable {
+        content-width: vertical ? root.width : max(root.width, n * tw);
+        content-height: vertical ? max(root.height, n * th) : root.height;
+        for t[i] in Bridge.tabs: TabItem {
+            tab: t;
+            vertical: root.vertical;
+            x: vertical ? 0 : i * tw + (t.id == drag-id ? drag-d : 0);
+            y: vertical ? i * th + (t.id == drag-id ? drag-d : 0) : 0;
+            width: vertical ? tw : tw - 2px;
+            height: vertical ? th - 2px : th;
+            z: t.id == drag-id ? 1 : 0;
+            drag(d) => {
+                root.drag-id = t.id;
+                root.drag-d = d;
+            }
+            drop(d) => {
+                root.drag-id = -1;
+                root.drag-d = 0;
+                Bridge.move-tab(t.id, max(0, min(n - 1, round((i * (vertical ? th : tw) + d) / (vertical ? th : tw)))));
+            }
+        }
+    }
+}
+
+export component AddressBox inherits Rectangle {
+    min-width: 160px;
+    height: 30px * Theme.density;
+    border-radius: Theme.radius;
+    background: ti.has-focus ? Theme.bg : ta.has-hover ? Theme.s3 : Theme.s2;
+    border-width: 1px;
+    border-color: ti.has-focus ? Theme.focus : transparent;
+    property <int> focus-req: Overlay.focus-address;
+    changed focus-req => {
+        ti.focus();
+        ti.select-all();
+    }
+    function report() {
+        Overlay.addr-x = self.absolute-position.x;
+        Overlay.addr-y = self.absolute-position.y + self.height + 4px;
+        Overlay.addr-w = self.width;
+    }
+    init => { report(); }
+    changed width => { report(); }
+    changed absolute-position => { report(); }
+    ta := TouchArea {
+        mouse-cursor: text;
+        clicked => { ti.focus(); }
+    }
+    ti := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        vertical-alignment: center;
+        single-line: true;
+        color: Theme.text;
+        selection-background-color: Theme.s3;
+        font-size: Theme.font-size;
+        text <=> Bridge.address;
+        edited => {
+            Overlay.sugg-index = -1;
+            Overlay.sugg-open = true;
+            Bridge.typing(self.text);
+        }
+        accepted => {
+            Overlay.sugg-open = false;
+            Bridge.submit(Overlay.sugg-index >= 0 && Overlay.sugg-index < Bridge.suggestions.length ? Bridge.suggestions[Overlay.sugg-index].url : self.text);
+        }
+        changed has-focus => {
+            Bridge.address-focus(self.has-focus);
+            if self.has-focus {
+                self.select-all();
+            } else {
+                Overlay.sugg-open = false;
+            }
+        }
+        key-pressed(e) => {
+            if e.text == Key.DownArrow && Overlay.sugg-open {
+                Overlay.sugg-index = min(Bridge.suggestions.length - 1, Overlay.sugg-index + 1);
+                return accept;
+            }
+            if e.text == Key.UpArrow && Overlay.sugg-open {
+                Overlay.sugg-index = max(-1, Overlay.sugg-index - 1);
+                return accept;
+            }
+            if e.text == Key.Escape {
+                if Overlay.sugg-open {
+                    Overlay.sugg-open = false;
+                } else {
+                    Bridge.address-focus(false);
+                }
+                return accept;
+            }
+            reject
+        }
+    }
+    if ti.text == "" && !ti.has-focus: Text {
+        x: 10px;
+        vertical-alignment: center;
+        text: "주소 또는 검색어";
+        color: Theme.text3;
+        font-size: Theme.font-size;
+    }
+}
+
+// One kind of part inside a bar.
+component Part inherits Rectangle {
+    in property <int> kind;
+    in property <bool> vertical;
+    property <bool> grows: kind == 0 || kind == 1 || kind == 7;
+    horizontal-stretch: !vertical && grows ? 1 : 0;
+    vertical-stretch: vertical && grows ? 1 : 0;
+    VerticalLayout {
+        alignment: center;
+        if kind == 0: TabStrip {
+            vertical: root.vertical;
+            vertical-stretch: 1;
+        }
+        if kind == 1: AddressBox { }
+        if kind == 2: IconButton {
+            icon: Icons.back;
+            enabled: Bridge.can-back;
+            clicked => { Bridge.back(); }
+        }
+        if kind == 3: IconButton {
+            icon: Icons.forward;
+            enabled: Bridge.can-forward;
+            clicked => { Bridge.forward(); }
+        }
+        if kind == 4: IconButton {
+            icon: Bridge.loading ? Icons.stop : Icons.reload;
+            clicked => {
+                if Bridge.loading {
+                    Bridge.stop();
+                } else {
+                    Bridge.reload();
+                }
+            }
+        }
+        if kind == 5: IconButton {
+            icon: Icons.plus;
+            clicked => { Bridge.new-tab(); }
+        }
+        if kind == 6: IconButton {
+            icon: Icons.panels;
+            clicked => { Bridge.panels(); }
+        }
+        if kind == 8: IconButton {
+            icon: Icons.menu;
+            clicked => {
+                Overlay.menu-x = self.absolute-position.x + self.width;
+                Overlay.menu-y = self.absolute-position.y + self.height + 4px;
+                Overlay.tab-menu-id = -1;
+                Overlay.menu-open = !Overlay.menu-open;
+            }
+        }
+    }
+}
+
+// The parts of one bar laid out along it.
+export component BarBody inherits Rectangle {
+    in property <BarData> data;
+    in property <bool> vertical;
+    if !vertical: HorizontalLayout {
+        padding: 3px;
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 4px;
+        for k in data.items: Part {
+            kind: k;
+            vertical: false;
+        }
+    }
+    if vertical: VerticalLayout {
+        padding: 6px;
+        spacing: 4px;
+        for k in data.items: Part {
+            kind: k;
+            vertical: true;
+        }
+    }
+}
+
+// A bar in the layout (fixed or collapsed). `edge`: 0 top, 1 bottom, 2 left, 3 right.
+export component BarView inherits Rectangle {
+    in property <int> edge;
+    in property <BarData> data;
+    in property <bool> hidden;
+    property <bool> vertical: edge >= 2;
+    property <bool> open: data.mode != 1;
+    property <length> thin: 14px;
+    property <length> extent: hidden ? 0px : open ? data.size * Theme.density : thin;
+    animate extent { duration: Theme.anim; easing: ease-out; }
+    min-width: vertical ? extent : 0px;
+    max-width: vertical ? extent : 100000px;
+    min-height: vertical ? 0px : extent;
+    max-height: vertical ? 100000px : extent;
+    background: Theme.s1;
+    clip: true;
+    if open: BarBody {
+        width: vertical ? data.size * Theme.density : parent.width;
+        height: vertical ? parent.height : data.size * Theme.density;
+        data: root.data;
+        vertical: root.vertical;
+    }
+    // collapse / expand handle for collapsed bars
+    if data.mode == 1: Rectangle {
+        x: vertical ? (edge == 2 ? parent.width - thin : 0) : 0;
+        y: vertical ? 0 : (edge == 0 ? parent.height - thin : 0);
+        width: vertical ? thin : parent.width;
+        height: vertical ? parent.height : thin;
+        background: hta.has-hover ? Theme.s2 : transparent;
+        hta := TouchArea {
+            clicked => { root.open = !root.open; }
+        }
+        Path {
+            width: 12px;
+            height: 12px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: vertical ? Icons.chevron-right : Icons.chevron-down;
+            stroke: Theme.text3;
+            stroke-width: 2px;
+            fill: transparent;
+        }
+    }
+    // separator toward the page
+    Rectangle {
+        x: edge == 3 ? 0 : vertical ? parent.width - 1px : 0;
+        y: edge == 1 ? 0 : vertical ? 0 : parent.height - 1px;
+        width: vertical ? 1px : parent.width;
+        height: vertical ? parent.height : 1px;
+        background: Theme.border;
+    }
+}
+
+// An auto-hide bar: a 4px strip at the window edge; hovering it slides the bar over the page.
+export component AutoBar inherits Rectangle {
+    in property <int> edge;
+    in property <BarData> data;
+    in property <length> win-w;
+    in property <length> win-h;
+    // inner page area edges, so top/bottom bars don't cover fixed side bars etc.
+    in property <length> area-x;
+    in property <length> area-y;
+    in property <length> area-w;
+    in property <length> area-h;
+    property <bool> vertical: edge >= 2;
+    property <length> s: data.size * Theme.density;
+    property <bool> shown: strip.has-hover || panel-ta.has-hover;
+    property <length> px: edge == 2 ? area-x : edge == 3 ? area-x + area-w - s : area-x;
+    property <length> py: edge == 0 ? area-y : edge == 1 ? area-y + area-h - s : area-y;
+    property <length> pw: vertical ? s : area-w;
+    property <length> ph: vertical ? area-h : s;
+    x: 0;
+    y: 0;
+    width: win-w;
+    height: win-h;
+    strip := TouchArea {
+        x: edge == 2 ? area-x - 4px : edge == 3 ? area-x + area-w : area-x;
+        y: edge == 0 ? area-y - 4px : edge == 1 ? area-y + area-h : area-y;
+        width: vertical ? 4px : area-w;
+        height: vertical ? area-h : 4px;
+    }
+    Hole {
+        name: "auto" + edge;
+        on: root.shown;
+        hx: px;
+        hy: py;
+        hw: pw;
+        hh: ph;
+    }
+    panel := Rectangle {
+        x: px + (shown ? 0 : edge == 2 ? -s : edge == 3 ? s : 0);
+        y: py + (shown ? 0 : edge == 0 ? -s : edge == 1 ? s : 0);
+        width: pw;
+        height: ph;
+        visible: shown || self.x != px || self.y != py;
+        animate x, y { duration: Theme.anim; easing: ease-out; }
+        background: Theme.s1;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000080;
+        panel-ta := TouchArea {
+            BarBody {
+                data: root.data;
+                vertical: root.vertical;
+            }
+        }
+    }
+}

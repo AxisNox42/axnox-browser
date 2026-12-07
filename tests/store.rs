@@ -71,6 +71,7 @@ fn session_roundtrip() {
         version: SESSION_VERSION,
         tabs: vec![SessionTab { url: "https://a.com/".into(), title: "A".into(), pinned: true }],
         active: 0,
+        ..Session::default()
     };
     save_json(&p, &s).unwrap();
     assert_eq!(load_session(&p).0, s);
@@ -137,4 +138,34 @@ fn old_files_follow_new_freeze_default_once() {
     assert_eq!(s.freeze_after_min, 5);
     // a new install is current
     assert!(!Settings::default().upgrade());
+}
+
+#[test]
+fn old_session_loads_without_groups() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("session.json");
+    fs::write(&p, r#"{"version":1,"tabs":[{"url":"https://a.com/","title":"A","pinned":true}],"active":0}"#).unwrap();
+    let (s, w) = load_session(&p);
+    assert!(w.is_none());
+    assert_eq!(s.tabs.len(), 1);
+    assert!(s.groups.is_empty() && s.floats.is_empty());
+}
+
+#[test]
+fn settings_defaults_split() {
+    let s = Settings::default();
+    assert_eq!(s.split_mode, "simple");
+    assert!(s.float_confine);
+}
+
+#[test]
+fn split_settings_roundtrip() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.json");
+    let mut s = Settings::default();
+    s.split_mode = "float".into();
+    s.float_confine = false;
+    save_json(&p, &s).unwrap();
+    let (back, _): (Settings, _) = load_json(&p);
+    assert_eq!(back, s);
 }

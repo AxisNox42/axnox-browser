@@ -2,6 +2,7 @@
 //!
 //! All sizes are logical pixels. A [`Board`] holds every group; a tab is in at most one group.
 
+use crate::store::{SessionFloat, SessionGroup, SessionNode};
 use crate::tabs::TabId;
 
 pub type GroupId = u64;
@@ -435,5 +436,87 @@ impl Board {
             }
         }
         out
+    }
+
+    /// Groups and floats for the session file. Tabs that are not saved (`index_of` → None)
+    /// are left out; a group left with one pane is not saved. Picture-in-picture is not saved.
+    pub fn to_session(&self, index_of: &dyn Fn(TabId) -> Option<usize>) -> (Vec<SessionGroup>, Vec<SessionFloat>) {
+        fn conv(n: &Node, index_of: &dyn Fn(TabId) -> Option<usize>) -> Option<SessionNode> {
+            match n {
+                Node::Leaf(t) => index_of(*t).map(SessionNode::Leaf),
+                Node::Split { dir, ratio, a, b } => match (conv(a, index_of), conv(b, index_of)) {
+                    (Some(a), Some(b)) => Some(SessionNode::Split { row: *dir == Dir::Row, ratio: *ratio, a: Box::new(a), b: Box::new(b) }),
+                    (Some(n), None) | (None, Some(n)) => Some(n),
+                    (None, None) => None,
+                },
+            }
+        }
+        let groups = self
+            .groups
+            .iter()
+            .filter_map(|g| {
+                let root = conv(&g.root, index_of)?;
+                if let SessionNode::Leaf(_) = root {
+                    return None;
+                }
+                let focus = index_of(g.focus).or_else(|| first_index(&root))?;
+                Some(SessionGroup { root, focus })
+            })
+            .collect();
+        let floats = self
+            .floats
+            .iter()
+            .filter(|f| !f.pip)
+            .filter_map(|f| Some(SessionFloat { tab: index_of(f.tab)?, rect: [f.rect.x, f.rect.y, f.rect.w, f.rect.h] }))
+            .collect();
+        (groups, floats)
+    }
+
+    /// Rebuilds groups and floats. Tabs that did not come back (`id_of` → None) are dropped.
+    pub fn from_session(groups: &[SessionGroup], floats: &[SessionFloat], id_of: &dyn Fn(usize) -> Option<TabId>) -> Board {
+        fn conv(n: &SessionNode, id_of: &dyn Fn(usize) -> Option<TabId>) -> Option<Node> {
+            match n {
+                SessionNode::Leaf(i) => id_of(*i).map(Node::Leaf),
+                SessionNode::Split { row, ratio, a, b } => match (conv(a, id_of), conv(b, id_of)) {
+                    (Some(a), Some(b)) => Some(Node::Split {
+                        dir: if *row { Dir::Row } else { Dir::Col },
+                        ratio: ratio.clamp(0.05, 0.95),
+                        a: Box::new(a),
+                        b: Box::new(b),
+                    }),
+                    (Some(n), None) | (None, Some(n)) => Some(n),
+                    (None, None) => None,
+                },
+            }
+        }
+        let mut b = Board::default();
+        for g in groups {
+            let Some(root) = conv(&g.root, id_of) else { continue };
+            if let Node::Leaf(_) = root {
+                continue;
+            }
+            let mut leaves = vec![];
+            root.leaves(&mut leaves);
+            // a tab in two groups (hand-edited file): keep the first
+            if leaves.iter().any(|t| b.group_of(*t).is_some()) || leaves.len() > MAX_PANES {
+                continue;
+            }
+            let focus = id_of(g.focus).filter(|t| leaves.contains(t)).unwrap_or(leaves[0]);
+            b.next += 1;
+            b.groups.push(Group { id: b.next, root, focus });
+        }
+        for f in floats {
+            let Some(tab) = id_of(f.tab) else { continue };
+            let [x, y, w, h] = f.rect;
+            b.float(tab, Rect { x, y, w, h }, false);
+        }
+        b
+    }
+}
+
+fn first_index(n: &SessionNode) -> Option<usize> {
+    match n {
+        SessionNode::Leaf(i) => Some(*i),
+        SessionNode::Split { a, .. } => first_index(a),
     }
 }

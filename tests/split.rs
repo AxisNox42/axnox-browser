@@ -216,3 +216,50 @@ fn raise_moves_last() {
     b.raise(1);
     assert_eq!(b.floats().iter().map(|f| f.tab).collect::<Vec<_>>(), vec![2, 1]);
 }
+
+fn ids(i: usize) -> Option<u64> {
+    Some(i as u64 + 1)
+}
+
+#[test]
+fn session_roundtrip() {
+    let mut b = Board::default();
+    b.split(1, 2, Side::Right, SplitMode::Tile).unwrap();
+    b.split(2, 3, Side::Bottom, SplitMode::Tile).unwrap();
+    let g = b.group_of(1).unwrap().id;
+    b.set_ratio(g, &[], 400., area(), GAP);
+    b.set_focus(3);
+    b.float(4, Rect { x: 1., y: 2., w: 300., h: 200. }, false);
+    b.float(5, Rect { x: 9., y: 9., w: 480., h: 270. }, true);
+    let (groups, floats) = b.to_session(&|t| Some(t as usize - 1));
+    assert_eq!(floats.len(), 1);
+    let back = Board::from_session(&groups, &floats, &ids);
+    let g2 = back.group_of(1).unwrap();
+    assert_eq!(g2.root, b.group_of(1).unwrap().root);
+    assert_eq!(g2.focus, 3);
+    assert_eq!(back.float_of(4).unwrap().rect, Rect { x: 1., y: 2., w: 300., h: 200. });
+    assert!(back.float_of(5).is_none());
+}
+
+#[test]
+fn restore_drops_missing() {
+    let mut b = Board::default();
+    b.split(1, 2, Side::Right, SplitMode::Tile).unwrap();
+    b.split(2, 3, Side::Bottom, SplitMode::Tile).unwrap();
+    b.float(4, Rect::default(), false);
+    let (groups, floats) = b.to_session(&|t| Some(t as usize - 1));
+    let back = Board::from_session(&groups, &floats, &|i| if i == 1 { None } else { ids(i) });
+    assert_eq!(back.members(back.group_of(1).unwrap().id), vec![1, 3]);
+    let back = Board::from_session(&groups, &floats, &|i| if i == 1 || i == 2 { None } else { ids(i) });
+    assert!(back.group_of(1).is_none());
+    let back = Board::from_session(&groups, &floats, &|i| if i == 3 { None } else { ids(i) });
+    assert!(back.floats().is_empty());
+}
+
+#[test]
+fn unsaved_tabs_leave_group_out_of_session() {
+    let mut b = Board::default();
+    b.split(1, 2, Side::Right, SplitMode::Simple).unwrap();
+    let (groups, _) = b.to_session(&|t| if t == 2 { None } else { Some(0) });
+    assert!(groups.is_empty());
+}

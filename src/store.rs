@@ -42,6 +42,10 @@ pub struct Settings {
     pub download_dir: Option<String>,
     /// Ask where to save each download.
     pub download_ask: bool,
+    /// Split view: `"simple"` (two panes), `"tile"` (split again and again), `"float"` (floating windows).
+    pub split_mode: String,
+    /// Keep floating windows inside the main window's page area.
+    pub float_confine: bool,
     /// Which built-in defaults this file has seen (old files: 0). See [`Settings::upgrade`].
     #[serde(default)]
     pub defaults_rev: u32,
@@ -61,6 +65,8 @@ impl Default for Settings {
             sidebar_width: None,
             download_dir: None,
             download_ask: false,
+            split_mode: "simple".into(),
+            float_confine: true,
             defaults_rev: DEFAULTS_REV,
         }
     }
@@ -93,7 +99,7 @@ impl Settings {
     }
 }
 
-pub const SESSION_VERSION: u32 = 1;
+pub const SESSION_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionTab {
@@ -110,11 +116,33 @@ pub struct Session {
     pub version: u32,
     pub tabs: Vec<SessionTab>,
     pub active: usize,
+    /// Split groups (v2). Leaves are indexes into `tabs`.
+    pub groups: Vec<SessionGroup>,
+    /// Floating windows (v2; picture-in-picture is not saved).
+    pub floats: Vec<SessionFloat>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum SessionNode {
+    Leaf(usize),
+    Split { row: bool, ratio: f32, a: Box<SessionNode>, b: Box<SessionNode> },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionGroup {
+    pub root: SessionNode,
+    pub focus: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionFloat {
+    pub tab: usize,
+    pub rect: [f32; 4],
 }
 
 impl Default for Session {
     fn default() -> Self {
-        Session { version: SESSION_VERSION, tabs: vec![], active: 0 }
+        Session { version: SESSION_VERSION, tabs: vec![], active: 0, groups: vec![], floats: vec![] }
     }
 }
 

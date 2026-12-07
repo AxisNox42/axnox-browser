@@ -236,9 +236,32 @@ pub fn dividers(root: &Node, area: Rect, gap: f32) -> Vec<Divider> {
     out
 }
 
+/// A tab in its own small window. `pip`: picture-in-picture (rect in screen coordinates,
+/// always on top); otherwise rect is relative to the main window's client area.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Float {
+    pub tab: TabId,
+    pub rect: Rect,
+    pub pip: bool,
+}
+
+/// Fits `r` inside `area`: shrinks it if bigger, then pushes it in.
+pub fn clamp_inside(r: Rect, area: Rect) -> Rect {
+    let w = r.w.min(area.w);
+    let h = r.h.min(area.h);
+    Rect {
+        x: r.x.clamp(area.x, area.x + area.w - w),
+        y: r.y.clamp(area.y, area.y + area.h - h),
+        w,
+        h,
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Board {
     groups: Vec<Group>,
+    /// Bottom to top.
+    floats: Vec<Float>,
     next: GroupId,
 }
 
@@ -274,6 +297,7 @@ impl Board {
             }
         }
         self.remove(new);
+        self.unfloat(new);
         let pair = |old: TabId| {
             let (a, b) = if side.first() { (new, old) } else { (old, new) };
             Node::Split { dir: side.dir(), ratio: 0.5, a: Box::new(Node::Leaf(a)), b: Box::new(Node::Leaf(b)) }
@@ -364,5 +388,52 @@ impl Board {
         let want = pos - start;
         let a_len = if lo > hi { free / 2.0 } else { want.clamp(lo, hi) };
         *ratio = a_len / free;
+    }
+
+    /// Puts a tab in its own window (on top of the others). It leaves its group.
+    pub fn float(&mut self, tab: TabId, rect: Rect, pip: bool) {
+        self.remove(tab);
+        self.unfloat(tab);
+        self.floats.push(Float { tab, rect, pip });
+    }
+
+    pub fn unfloat(&mut self, tab: TabId) -> Option<Float> {
+        let i = self.floats.iter().position(|f| f.tab == tab)?;
+        Some(self.floats.remove(i))
+    }
+
+    pub fn floats(&self) -> &[Float] {
+        &self.floats
+    }
+
+    pub fn float_of(&self, tab: TabId) -> Option<&Float> {
+        self.floats.iter().find(|f| f.tab == tab)
+    }
+
+    pub fn float_mut(&mut self, tab: TabId) -> Option<&mut Float> {
+        self.floats.iter_mut().find(|f| f.tab == tab)
+    }
+
+    pub fn raise(&mut self, tab: TabId) {
+        if let Some(f) = self.unfloat(tab) {
+            self.floats.push(f);
+        }
+    }
+
+    /// Every tab on screen: the active tab's group (or the active tab), then the floats.
+    pub fn visible(&self, active: Option<TabId>) -> Vec<TabId> {
+        let mut out = vec![];
+        if let Some(a) = active {
+            match self.group_of(a) {
+                Some(g) => g.root.leaves(&mut out),
+                None => out.push(a),
+            }
+        }
+        for f in &self.floats {
+            if !out.contains(&f.tab) {
+                out.push(f.tab);
+            }
+        }
+        out
     }
 }

@@ -51,6 +51,8 @@ const MAX_CLOSED: usize = 25;
 pub struct Tabs {
     tabs: Vec<Tab>,
     active: Option<TabId>,
+    /// Tabs on screen besides the active one (other split panes, floating windows).
+    shown: Vec<TabId>,
     closed: Vec<(usize, Tab)>,
     next_id: TabId,
 }
@@ -140,7 +142,7 @@ impl Tabs {
         if self.index(id).is_none() {
             return vec![];
         }
-        if let Some(prev) = self.active.filter(|&p| p != id) {
+        if let Some(prev) = self.active.filter(|&p| p != id && !self.shown.contains(&p)) {
             if let Some(t) = self.get_mut(prev) {
                 t.hidden_since = Some(now);
             }
@@ -155,6 +157,35 @@ impl Tabs {
         };
         t.state = TabState::Live;
         vec![act]
+    }
+
+    /// Sets every tab on screen (split panes, floating windows; the active tab may be in it).
+    /// Tabs that leave the set start their idle clock; sleeping tabs that join it wake up.
+    pub fn set_shown(&mut self, ids: &[TabId], now: u64) -> Vec<Action> {
+        let active = self.active;
+        let old = std::mem::replace(&mut self.shown, ids.to_vec());
+        let mut out = vec![];
+        for t in &mut self.tabs {
+            let on = Some(t.id) == active || self.shown.contains(&t.id);
+            if !on {
+                if old.contains(&t.id) {
+                    t.hidden_since = Some(now);
+                }
+                continue;
+            }
+            t.hidden_since = None;
+            match t.state {
+                TabState::Live => {}
+                TabState::Frozen => out.push(Action::Thaw(t.id)),
+                TabState::Discarded => out.push(Action::Restore(t.id)),
+            }
+            t.state = TabState::Live;
+        }
+        out
+    }
+
+    fn on_screen(&self, id: TabId) -> bool {
+        self.active == Some(id) || self.shown.contains(&id)
     }
 
     pub fn move_to(&mut self, id: TabId, index: usize) {
@@ -243,10 +274,10 @@ impl Tabs {
 
     /// When a protection ends on a hidden tab, its idle clock starts over.
     fn set_protect(&mut self, id: TabId, now: u64, field: fn(&mut Tab) -> &mut bool, on: bool) {
-        let active = self.active;
+        let seen = self.on_screen(id);
         let Some(t) = self.get_mut(id) else { return };
         let was = std::mem::replace(field(t), on);
-        if was && !on && active != Some(id) {
+        if was && !on && !seen {
             t.hidden_since = Some(now);
         }
     }
@@ -272,9 +303,10 @@ impl Tabs {
 
     pub fn tick(&mut self, now: u64, p: &Policy) -> Vec<Action> {
         let active = self.active;
+        let shown = &self.shown;
         let mut out = Vec::new();
         for t in &mut self.tabs {
-            if Some(t.id) == active || t.audible || t.form_dirty || t.downloading {
+            if Some(t.id) == active || shown.contains(&t.id) || t.audible || t.form_dirty || t.downloading {
                 continue;
             }
             let Some(since) = t.hidden_since else { continue };

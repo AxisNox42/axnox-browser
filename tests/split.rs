@@ -165,3 +165,54 @@ fn mode_from_key() {
     assert_eq!(SplitMode::from_key("??"), SplitMode::Simple);
     assert_eq!(SplitMode::Simple.max_panes(), 2);
 }
+
+#[test]
+fn float_removes_from_group() {
+    let mut b = Board::default();
+    b.split(1, 2, Side::Right, SplitMode::Simple).unwrap();
+    b.float(2, Rect { x: 10., y: 10., w: 300., h: 200. }, false);
+    assert!(b.group_of(1).is_none());
+    assert_eq!(b.floats().len(), 1);
+    assert_eq!(b.float_of(2).unwrap().rect.w, 300.);
+    assert!(b.unfloat(2).is_some());
+    assert!(b.floats().is_empty());
+}
+
+#[test]
+fn split_takes_tab_out_of_float() {
+    let mut b = Board::default();
+    b.float(2, Rect::default(), false);
+    b.split(1, 2, Side::Right, SplitMode::Simple).unwrap();
+    assert!(b.float_of(2).is_none());
+}
+
+#[test]
+fn visible_includes_group_and_floats() {
+    let mut b = Board::default();
+    b.split(1, 2, Side::Right, SplitMode::Simple).unwrap();
+    b.float(5, Rect::default(), false);
+    b.float(1, Rect::default(), true);
+    assert_eq!(b.visible(Some(2)), vec![2, 5, 1]);
+    assert_eq!(b.visible(Some(9)), vec![9, 5, 1]);
+    assert_eq!(b.visible(None), vec![5, 1]);
+    b.split(3, 4, Side::Right, SplitMode::Simple).unwrap();
+    assert_eq!(b.visible(Some(4)), vec![3, 4, 5, 1]);
+}
+
+#[test]
+fn clamp_after_shrink() {
+    let r = Rect { x: 700., y: 500., w: 400., h: 300. };
+    assert_eq!(clamp_inside(r, Rect { x: 0., y: 0., w: 800., h: 600. }), Rect { x: 400., y: 300., w: 400., h: 300. });
+    assert_eq!(clamp_inside(r, Rect { x: 0., y: 0., w: 300., h: 200. }), Rect { x: 0., y: 0., w: 300., h: 200. });
+    let r = Rect { x: -50., y: 20., w: 100., h: 100. };
+    assert_eq!(clamp_inside(r, Rect { x: 10., y: 10., w: 800., h: 600. }), Rect { x: 10., y: 20., w: 100., h: 100. });
+}
+
+#[test]
+fn raise_moves_last() {
+    let mut b = Board::default();
+    b.float(1, Rect::default(), false);
+    b.float(2, Rect::default(), false);
+    b.raise(1);
+    assert_eq!(b.floats().iter().map(|f| f.tab).collect::<Vec<_>>(), vec![2, 1]);
+}

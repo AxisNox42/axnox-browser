@@ -235,3 +235,46 @@ fn closed_list_capped() {
     }
     assert_eq!(n, 25);
 }
+
+#[test]
+fn tick_skips_floats() {
+    let mut t = Tabs::new();
+    let a = t.open("https://a.com/", false, 0);
+    let b = t.open("https://b.com/", false, 0);
+    let c = t.open("https://c.com/", false, 0);
+    t.activate(a, 0);
+    t.set_shown(&[a, c], 0);
+    let acts = t.tick(600, &p());
+    assert_eq!(acts, vec![Action::Freeze(b)]);
+    let acts = t.tick(3600, &p());
+    assert_eq!(acts, vec![Action::Discard(b)]);
+    assert_eq!(t.get(c).unwrap().state, TabState::Live);
+}
+
+#[test]
+fn set_shown_restarts_hidden_clock() {
+    let mut t = Tabs::new();
+    let a = t.open("https://a.com/", false, 0);
+    let c = t.open("https://c.com/", false, 0);
+    t.activate(a, 0);
+    t.set_shown(&[a, c], 0);
+    assert_eq!(t.get(c).unwrap().hidden_since, None);
+    t.set_shown(&[a], 100);
+    assert_eq!(t.get(c).unwrap().hidden_since, Some(100));
+    // switching away from a tab that is still shown (a float) keeps its clock stopped
+    t.set_shown(&[a, c], 200);
+    t.activate(c, 300);
+    assert_eq!(t.get(a).unwrap().hidden_since, None);
+    t.set_shown(&[c], 400);
+    assert_eq!(t.get(a).unwrap().hidden_since, Some(400));
+}
+
+#[test]
+fn set_shown_wakes_sleeping_panes() {
+    let mut t = Tabs::new();
+    let a = t.open("https://a.com/", false, 0);
+    let c = t.open_discarded("https://c.com/", "C", false, 0);
+    t.activate(a, 0);
+    assert_eq!(t.set_shown(&[a, c], 10), vec![Action::Restore(c)]);
+    assert_eq!(t.get(c).unwrap().state, TabState::Live);
+}

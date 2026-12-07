@@ -258,6 +258,30 @@ pub fn clamp_inside(r: Rect, area: Rect) -> Rect {
     }
 }
 
+/// Where a tab dropped at (`x`, `y`) on `pane` goes: an edge (outer 25%) splits that way,
+/// the middle (None) shows it in that pane.
+pub fn drop_zone(pane: Rect, x: f32, y: f32) -> Option<Side> {
+    let l = (x - pane.x) / pane.w;
+    let r = 1.0 - l;
+    let t = (y - pane.y) / pane.h;
+    let b = 1.0 - t;
+    let (h, hs) = if l <= r { (l, Side::Left) } else { (r, Side::Right) };
+    let (v, vs) = if t <= b { (t, Side::Top) } else { (b, Side::Bottom) };
+    let (d, side) = if h <= v { (h, hs) } else { (v, vs) };
+    (d < 0.25).then_some(side)
+}
+
+/// The part of `pane` a drop zone covers (the drop guide).
+pub fn zone_rect(pane: Rect, zone: Option<Side>) -> Rect {
+    match zone {
+        Some(Side::Left) => Rect { w: pane.w / 2., ..pane },
+        Some(Side::Right) => Rect { x: pane.x + pane.w / 2., w: pane.w / 2., ..pane },
+        Some(Side::Top) => Rect { h: pane.h / 2., ..pane },
+        Some(Side::Bottom) => Rect { y: pane.y + pane.h / 2., h: pane.h / 2., ..pane },
+        None => pane,
+    }
+}
+
 /// The side list's rows: tabs in `order`, with every tab of one group (`key`) in the row
 /// where the group first appears.
 pub fn rows(order: &[TabId], key: &dyn Fn(TabId) -> Option<GroupId>) -> Vec<Vec<TabId>> {

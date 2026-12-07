@@ -45,6 +45,10 @@ pub enum Ev {
     Divider(usize, f32, bool),
     /// A split command from a tab's context menu: right, down, ungroup.
     TabSplit(TabId, String),
+    /// A tab is dragged over the page at (x, y) page-area px; negative: it left the page.
+    TabDragOver(TabId, f32, f32),
+    /// A tab was dropped on the page at (x, y) page-area px.
+    TabDropPage(TabId, f32, f32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

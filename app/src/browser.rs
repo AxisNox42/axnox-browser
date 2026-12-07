@@ -704,7 +704,64 @@ impl Browser {
             let px = |v: f32| (v * s).round() as i32;
             p.set_holes(panes::holes_for(r, &holes).into_iter().map(|[a, b, c, d]| [px(a), px(b), px(c), px(d)]).collect());
         }
+        let br = ui.global::<Bridge>();
+        br.set_page_x(cx);
+        br.set_page_y(cy);
+        br.set_page_w(ui.get_cw());
+        br.set_page_h(ui.get_ch());
         self.refresh_panes();
+    }
+
+    /// The pane under (x, y) page-area px and where a tab dropped there would go.
+    fn drop_target(&self, x: f32, y: f32) -> Option<(TabId, Rect, Option<Side>)> {
+        let a = self.tabs.active()?;
+        let (t, r) = panes::place(&self.board, a, self.area()).into_iter().find(|(_, r)| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)?;
+        Some((t, r, axnox_browser::split::drop_zone(r, x, y)))
+    }
+
+    /// While a tab is dragged over the page: the guide shows where it would go.
+    fn drag_over(&mut self, id: TabId, x: f32, y: f32) {
+        let target = if x < 0.0 { None } else { self.drop_target(x, y).filter(|(t, _, _)| *t != id) };
+        let (Some((_, r, zone)), Some(ui), Some((px, py, _, _, s))) = (target, self.ui(), self.content_px()) else {
+            crate::dropguide::hide();
+            return;
+        };
+        let Some(hwnd) = platform::main_hwnd(ui.window()) else { return };
+        let g = axnox_browser::split::zone_rect(r, zone);
+        let p = |v: f32| (v * s).round() as i32;
+        crate::dropguide::show(hwnd, px + p(g.x), py + p(g.y), p(g.w), p(g.h));
+    }
+
+    /// A tab dropped on the page: an edge splits that pane, the middle shows it there.
+    fn drop_on_page(&mut self, id: TabId, x: f32, y: f32) {
+        crate::dropguide::hide();
+        let Some((target, _, zone)) = self.drop_target(x, y) else { return };
+        if target == id {
+            return;
+        }
+        match zone {
+            Some(side) => {
+                let mode = match self.mode() {
+                    SplitMode::Float => SplitMode::Tile,
+                    m => m,
+                };
+                match self.board.split(target, id, side, mode) {
+                    Ok(_) => self.activate(id),
+                    Err(SplitErr::Full) => {
+                        if let Some(ui) = self.ui() {
+                            ui.set_notice("설정 > 화면 나누기에서 '자유'를 켜면 더 나눌 수 있어요".into());
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+            None => {
+                // the middle: this tab takes that pane's place (or simply shows)
+                self.board.replace(target, id);
+                self.activate(id);
+            }
+        }
+        self.changed();
     }
 
     /// The pane outlines and dividers the chrome draws in the gaps between pages.
@@ -867,6 +924,8 @@ impl Browser {
             Ev::RemoveTab(id) => self.remove_tab(id),
             Ev::Divider(i, pos, done) => self.drag_divider(i, pos, done),
             Ev::TabSplit(id, cmd) => self.tab_split(id, &cmd),
+            Ev::TabDragOver(id, x, y) => self.drag_over(id, x, y),
+            Ev::TabDropPage(id, x, y) => self.drop_on_page(id, x, y),
             Ev::Submit(text) => self.submit(&text),
             Ev::Command(text, new) => self.command(&text, new),
             Ev::ChromeBlur => {

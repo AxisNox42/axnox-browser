@@ -3,6 +3,7 @@
 mod adblock;
 mod browser;
 mod chrome;
+mod dropguide;
 mod eco;
 mod events;
 mod log;
@@ -110,6 +111,8 @@ fn main() -> Result<(), slint::PlatformError> {
     br.on_hole(|name, on, x, y, w, h| push(Ev::Hole(name.to_string(), on.then_some([x, y, w, h]))));
     br.on_side_resized(|w, floating| push(Ev::SideResized(w, floating)));
     br.on_divider_moved(|i, pos, done| push(Ev::Divider(i.max(0) as usize, pos, done)));
+    br.on_tab_drag_over(|id, x, y| push(Ev::TabDragOver(id as u64, x, y)));
+    br.on_tab_drop_page(|id, x, y| push(Ev::TabDropPage(id as u64, x, y)));
     br.on_tab_split(|id, cmd| push(Ev::TabSplit(id as u64, cmd.to_string())));
     br.on_download(|cmd, id| push(Ev::DlCmd(cmd.to_string(), id.max(0) as u64)));
     ui.on_content_changed(|| push(Ev::ContentChanged));

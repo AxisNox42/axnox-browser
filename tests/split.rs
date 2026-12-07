@@ -271,3 +271,28 @@ fn rows_collect_group_members() {
     let r = rows(&[1, 2, 3, 4, 5], &|t| b.group_of(t).map(|g| g.id));
     assert_eq!(r, vec![vec![1], vec![2, 5], vec![3], vec![4]]);
 }
+
+#[test]
+fn drop_zone_edges() {
+    let p = Rect { x: 0., y: 0., w: 400., h: 400. };
+    assert_eq!(drop_zone(p, 10., 200.), Some(Side::Left));
+    assert_eq!(drop_zone(p, 390., 200.), Some(Side::Right));
+    assert_eq!(drop_zone(p, 200., 10.), Some(Side::Top));
+    assert_eq!(drop_zone(p, 200., 390.), Some(Side::Bottom));
+    assert_eq!(drop_zone(p, 200., 200.), None);
+    // corner: the nearer edge wins, a tie goes to left/right
+    assert_eq!(drop_zone(p, 10., 20.), Some(Side::Left));
+    assert_eq!(drop_zone(p, 20., 10.), Some(Side::Top));
+    assert_eq!(drop_zone(p, 10., 10.), Some(Side::Left));
+    // offset pane
+    let q = Rect { x: 506., y: 0., w: 500., h: 600. };
+    assert_eq!(drop_zone(q, 520., 300.), Some(Side::Left));
+}
+
+#[test]
+fn zone_rect_halves() {
+    let p = Rect { x: 100., y: 0., w: 400., h: 300. };
+    assert_eq!(zone_rect(p, Some(Side::Right)), Rect { x: 300., y: 0., w: 200., h: 300. });
+    assert_eq!(zone_rect(p, Some(Side::Top)), Rect { x: 100., y: 0., w: 400., h: 150. });
+    assert_eq!(zone_rect(p, None), p);
+}

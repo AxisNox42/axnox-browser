@@ -82,8 +82,16 @@ export global Bridge {
     in property <[DividerBox]> dividers;
     // divider index, where it starts now (page-area coordinates), mouse let go
     callback divider-moved(int, length, bool);
-    // tab id; "right", "down", "ungroup"
+    // tab id; "right", "down", "ungroup", "close-group"
     callback tab-split(int, string);
+    // the page area in window coordinates (where a dragged tab can be dropped to split)
+    in property <length> page-x;
+    in property <length> page-y;
+    in property <length> page-w;
+    in property <length> page-h;
+    // a tab is dragged over the page at (x, y) page-area coordinates; (-1, -1): it left
+    callback tab-drag-over(int, length, length);
+    callback tab-drop-page(int, length, length);
     in property <[TabData]> tabs;
     in property <int> active-id: -1;
     in-out property <string> address;

@@ -91,6 +91,9 @@ component TabItem inherits Rectangle {
     }
     property <bool> dragging;
     property <bool> x-hover;
+    // the pointer in window coordinates (where a drag would drop)
+    out property <length> ptr-x: ta.absolute-position.x + ta.mouse-x;
+    out property <length> ptr-y: ta.absolute-position.y + ta.mouse-y;
     // pointer position in window coordinates when pressed. The item itself moves while
     // dragged, so its own mouse-x/y would feed the move back into the distance (jitter).
     property <length> press-at;
@@ -261,6 +264,9 @@ export component TabStrip inherits Rectangle {
     property <length> temp-y: head-h + space-h + div-h + plus-h;
     property <int> drag-id: -1;
     property <length> drag-d;
+    pure function in-page(x: length, y: length) -> bool {
+        return x >= Bridge.page-x && x < Bridge.page-x + Bridge.page-w && y >= Bridge.page-y && y < Bridge.page-y + Bridge.page-h;
+    }
     pure function row-y(i: int) -> length {
         return i < np ? head-h + i * th : temp-y + (i - np) * th;
     }
@@ -342,11 +348,20 @@ export component TabStrip inherits Rectangle {
             drag(d) => {
                 root.drag-id = t.id;
                 root.drag-d = d;
+                if root.in-page(self.ptr-x, self.ptr-y) {
+                    Bridge.tab-drag-over(t.id, self.ptr-x - Bridge.page-x, self.ptr-y - Bridge.page-y);
+                } else {
+                    Bridge.tab-drag-over(t.id, -1px, -1px);
+                }
             }
             drop(d) => {
                 root.drag-id = -1;
                 root.drag-d = 0;
-                if !vertical {
+                if root.in-page(self.ptr-x, self.ptr-y) {
+                    // dropped on the page: split there (Rust decides where)
+                    Bridge.tab-drop-page(t.id, self.ptr-x - Bridge.page-x, self.ptr-y - Bridge.page-y);
+                } else if !vertical {
+                    Bridge.tab-drag-over(t.id, -1px, -1px);
                     Bridge.move-tab(t.id, max(0, min(n - 1, round((i * tw + d) / tw))));
                 } else {
                     // which side of the divider the tab's middle landed on

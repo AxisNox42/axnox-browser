@@ -15,6 +15,8 @@ export component FloatWindow inherits Window {
     callback activated();
     out property <length> header-h: header ? 28px : 0px;
     no-frame: true;
+    // picture-in-picture (no header) stays above other apps; winit keeps the level
+    always-on-top: !header;
     title: page-title;
     icon: @image-url("../icons/128x128.png");
     background: Theme.bg;

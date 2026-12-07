@@ -590,7 +590,7 @@ impl Browser {
                 .board
                 .visible(self.tabs.active())
                 .into_iter()
-                .filter(|&t| !self.minimized || self.tabs.get(t).is_some_and(|x| x.audible))
+                .filter(|&t| !self.minimized || self.tabs.get(t).is_some_and(|x| x.audible) || self.board.float_of(t).is_some_and(|f| f.pip))
                 .filter_map(|t| self.pages.get(&t).map(Page::webview))
                 .collect();
             crate::eco::refresh(env, &visible);
@@ -892,6 +892,7 @@ impl Browser {
     fn tab_split(&mut self, id: TabId, cmd: &str) {
         match cmd {
             "right" => self.split_with(id, Side::Right),
+            "pip" => self.pip_tab(id),
             "float" => {
                 if self.board.float_of(id).is_some() {
                     self.unfloat_tab(id);
@@ -1005,7 +1006,11 @@ impl Browser {
 
     /// Closes the floating window of `id`; its page goes back into the main window (hidden).
     fn close_float(&mut self, id: TabId) {
-        self.board.unfloat(id);
+        if self.board.unfloat(id).is_some_and(|f| f.pip) {
+            if let Some(p) = self.pages.get(&id) {
+                p.eval("window.__axnoxPip && window.__axnoxPip.off()");
+            }
+        }
         let Some(w) = self.floats.remove(&id) else { return };
         if let Some(main) = self.ui().and_then(|ui| platform::main_hwnd(ui.window())) {
             for p in [self.pages.get(&id), self.parked.get(&id)].into_iter().flatten() {
@@ -1017,6 +1022,60 @@ impl Browser {
         }
         let _ = w.ui.hide();
         self.refresh_tabs();
+    }
+
+    /// Picture-in-picture: the page's video in a small window over every other app. Looks
+    /// for the video first (the page answers with `pip:found` or `pip:none`).
+    pub fn pip_tab(&mut self, id: TabId) {
+        if self.board.float_of(id).is_some_and(|f| f.pip) {
+            if let Some(w) = self.floats.get(&id) {
+                w.front();
+            }
+            return;
+        }
+        match self.pages.get(&id) {
+            Some(p) => p.eval(&format!("{}
+window.__axnoxPip.on();", crate::webview::PIP_JS)),
+            None => {
+                if let Some(ui) = self.ui() {
+                    ui.set_notice("이 페이지에서 영상을 찾지 못했습니다".into());
+                }
+            }
+        }
+    }
+
+    fn pip_event(&mut self, id: TabId, cmd: &str) {
+        match cmd {
+            "found" => {
+                if self.board.float_of(id).is_some_and(|f| !f.pip) {
+                    // a floating window becomes picture-in-picture
+                    self.close_float(id);
+                }
+                self.float_tab(id, None, true);
+            }
+            "none" => {
+                if let Some(ui) = self.ui() {
+                    ui.set_notice("이 페이지에서 영상을 찾지 못했습니다".into());
+                }
+            }
+            "back" => self.unfloat_tab(id),
+            "close" => {
+                // X: stop watching; the tab stays in the list where it was
+                if let Some(p) = self.pages.get(&id) {
+                    p.eval("window.__axnoxPip && window.__axnoxPip.off(true)");
+                }
+                self.close_float(id);
+                self.show_active();
+                self.sync_shown();
+                self.changed();
+            }
+            "drag" => {
+                if let Some(w) = self.floats.get(&id) {
+                    w.start_drag(None);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// The floating window exists: page in, window owned (or top-most).
@@ -1367,6 +1426,11 @@ impl Browser {
             Shortcut::SplitRight => self.split_new(Side::Right),
             Shortcut::SplitDown => self.split_new(Side::Bottom),
             Shortcut::Ungroup => self.ungroup(),
+            Shortcut::Pip => {
+                if let Some(a) = self.tabs.active() {
+                    self.pip_tab(a);
+                }
+            }
         }
     }
 
@@ -1451,6 +1515,7 @@ impl Browser {
                 }
             }
             PageEv::Audible(on) => self.tabs.set_audible(id, on, now),
+            PageEv::Pip(cmd) => self.pip_event(id, &cmd),
             PageEv::FormDirty(on) => self.tabs.set_form_dirty(id, on, now),
             PageEv::Focused => {
                 self.close_overlays();

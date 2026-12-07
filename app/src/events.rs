@@ -71,6 +71,7 @@ pub enum Shortcut {
     SplitRight,
     SplitDown,
     Ungroup,
+    Pip,
 }
 
 #[derive(Debug, Clone)]
@@ -85,6 +86,8 @@ pub enum PageEv {
     FormDirty(bool),
     Focused,
     Ipc(String),
+    /// From the picture-in-picture script: found, none, back, close, drag.
+    Pip(String),
     /// The site icon as PNG bytes (empty: the page has none).
     Favicon(Vec<u8>),
     /// Shows a new page even if it has not finished loading (fallback timer).

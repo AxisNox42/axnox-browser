@@ -22,6 +22,8 @@ const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
 
 /// Marks a tab as having unsaved form input, so it is never frozen or discarded.
 const DIRTY_JS: &str = include_str!("../inject/dirty.js");
+/// Picture-in-picture: put in a page only when PIP starts.
+pub const PIP_JS: &str = include_str!("../inject/pip.js");
 
 pub struct Engine {
     context: WebContext,
@@ -81,6 +83,7 @@ fn shortcut(vk: u32) -> Option<Shortcut> {
         (true, false, true, 0xDC) => Shortcut::SplitRight, // Ctrl+Alt+backslash
         (true, false, true, 0xBD) => Shortcut::SplitDown,  // Ctrl+Alt+minus
         (true, false, true, _) if key == 'U' => Shortcut::Ungroup,
+        (true, false, true, _) if key == 'P' => Shortcut::Pip,
         _ => return None,
     })
 }
@@ -102,6 +105,11 @@ impl Page {
                 let body = req.into_body();
                 if body.starts_with("dirty:") {
                     push(Ev::Page(id, PageEv::FormDirty(body == "dirty:1")));
+                } else if let Some(cmd) = body.strip_prefix("pip:") {
+                    // only these words from any site: the PIP bar the app put in the page
+                    if matches!(cmd, "found" | "none" | "back" | "close" | "drag") {
+                        push(Ev::Page(id, PageEv::Pip(cmd.to_string())));
+                    }
                 } else if from_internal {
                     push(Ev::Page(id, PageEv::Ipc(body)));
                 }

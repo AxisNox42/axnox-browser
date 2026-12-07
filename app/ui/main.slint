@@ -544,7 +544,7 @@ export component MainWindow inherits Window {
     property <length> tmenu-w: 200px;
     property <bool> tmenu-pinned: Overlay.tab-menu-pinned;
     property <bool> tmenu-grouped: Overlay.tab-menu-grouped;
-    property <length> tmenu-h: ((tmenu-pinned ? 4 : 3) + 2 + (tmenu-grouped ? 1 : 0)) * 30px + 8px + 30px;
+    property <length> tmenu-h: ((tmenu-pinned ? 4 : 3) + 2 + (tmenu-grouped ? 1 : 0)) * 30px + 8px + 60px;
     Hole {
         name: "tabmenu";
         on: Overlay.tab-menu-id >= 0;
@@ -587,6 +587,14 @@ export component MainWindow inherits Window {
                 label: Overlay.tab-menu-floating ? "브라우저로 돌려놓기" : "떠 있는 창으로 보기";
                 clicked => {
                     Bridge.tab-split(Overlay.tab-menu-id, "float");
+                    Overlay.tab-menu-id = -1;
+                }
+            }
+            MenuRow {
+                label: "PIP로 보기";
+                keys: "Ctrl+Alt+P";
+                clicked => {
+                    Bridge.tab-split(Overlay.tab-menu-id, "pip");
                     Overlay.tab-menu-id = -1;
                 }
             }

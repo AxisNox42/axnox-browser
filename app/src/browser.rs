@@ -162,6 +162,7 @@ impl Browser {
     }
 
     fn act(&mut self, a: Action) {
+        crate::log::line(&format!("act {a:?}"));
         match a {
             Action::Restore(id) => {
                 let url = self.tabs.get(id).map(|t| t.url.clone()).unwrap_or_default();
@@ -225,12 +226,10 @@ impl Browser {
         if self.shown != active {
             if let Some(prev) = self.shown.and_then(|s| self.pages.get(&s)) {
                 prev.show(false);
-                lean::background(prev, true);
             }
             self.shown = active;
             self.layout();
             if let Some(p) = active.and_then(|a| self.pages.get(&a)) {
-                lean::background(p, false);
                 p.show(true);
                 if !self.address_focused {
                     p.focus();
@@ -238,6 +237,14 @@ impl Browser {
             }
         }
         self.refresh_chrome();
+        self.refresh_eco();
+    }
+
+    /// Efficiency mode for every renderer that isn't drawing the visible tab.
+    fn refresh_eco(&self) {
+        if let Some(env) = self.engine.env() {
+            crate::eco::refresh(env, self.active_page().map(Page::webview));
+        }
     }
 
     fn refresh_tabs(&self) {
@@ -323,7 +330,7 @@ impl Browser {
     // ---- events ----------------------------------------------------------------------
 
     pub fn handle(&mut self, ev: Ev) {
-        if !matches!(ev, Ev::Hole(..) | Ev::ContentChanged | Ev::Typing(_)) {
+        if !matches!(ev, Ev::Hole(..) | Ev::ContentChanged | Ev::Typing(_) | Ev::Tick) {
             crate::log::line(&format!("{ev:?}"));
         }
         match ev {
@@ -500,7 +507,12 @@ impl Browser {
                 }
                 self.changed();
             }
-            PageEv::Loading(on) => self.meta.entry(id).or_default().loading = on,
+            PageEv::Loading(on) => {
+                self.meta.entry(id).or_default().loading = on;
+                if !on {
+                    self.refresh_eco();
+                }
+            }
             PageEv::History { back, forward } => {
                 let m = self.meta.entry(id).or_default();
                 m.back = back;

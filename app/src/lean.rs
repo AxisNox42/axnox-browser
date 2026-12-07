@@ -25,7 +25,3 @@ pub fn thaw(p: &Page) {
     let _ = p.view.set_memory_usage_level(MemoryUsageLevel::Normal);
 }
 
-/// Runs a page's renderer in efficiency mode while it is not on screen.
-pub fn background(p: &Page, on: bool) {
-    crate::eco::set_page_eco(p, on);
-}

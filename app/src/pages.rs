@@ -23,10 +23,6 @@ pub fn to_display(url: &str) -> String {
     }
 }
 
-pub fn is_internal(url: &str) -> bool {
-    url.starts_with("axnox://") || url.starts_with(ORIGIN)
-}
-
 pub fn is_newtab(url: &str) -> bool {
     to_display(url) == NEWTAB
 }

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::core::{Interface, BOOL, PWSTR};
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
 use wry::dpi::{PhysicalPosition, PhysicalSize};
@@ -24,6 +24,10 @@ pub struct Engine {
 }
 
 impl Engine {
+    pub fn env(&self) -> Option<&ICoreWebView2Environment> {
+        self.env.as_ref()
+    }
+
     pub fn new(data: PathBuf, extensions: Option<PathBuf>) -> Engine {
         Engine { context: WebContext::new(Some(data)), env: None, extensions }
     }
@@ -181,17 +185,9 @@ impl Page {
     pub fn webview(&self) -> ICoreWebView2 {
         self.view.webview()
     }
-    pub fn controller(&self) -> ICoreWebView2Controller {
-        self.view.controller()
-    }
     pub fn host_hwnd(&self) -> HWND {
         self.view.hwnd()
     }
-}
-
-#[allow(dead_code)]
-fn rect_of(r: RECT) -> [i32; 4] {
-    [r.left, r.top, r.right - r.left, r.bottom - r.top]
 }
 
 unsafe fn hook(view: &WebView, id: TabId) -> windows::core::Result<()> {

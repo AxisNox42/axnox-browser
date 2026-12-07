@@ -61,7 +61,8 @@ fn key_down(vk: u16) -> bool {
     unsafe { GetKeyState(vk as i32) < 0 }
 }
 
-fn shortcut(vk: u32) -> Option<Shortcut> {
+/// The browser shortcut for a key going down now (modifiers read from the keyboard state).
+pub fn shortcut(vk: u32) -> Option<Shortcut> {
     let ctrl = key_down(VK_CONTROL.0);
     let shift = key_down(VK_SHIFT.0);
     let alt = key_down(VK_MENU.0);

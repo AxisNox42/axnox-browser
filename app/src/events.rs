@@ -33,6 +33,8 @@ pub enum Ev {
     DismissNotice,
     /// A shortcut pressed in the page of this tab.
     Key(TabId, Shortcut),
+    /// A shortcut pressed while the keyboard is in the chrome (not in a page).
+    ChromeKey(Shortcut),
     Page(TabId, PageEv),
     Dl(DlEv),
     /// A command from the downloads panel (open, folder, pause, resume, cancel, retry, remove, clear, dir, panel).

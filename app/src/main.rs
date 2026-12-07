@@ -131,6 +131,17 @@ fn main() -> Result<(), slint::PlatformError> {
             if matches!(ev, WindowEvent::Moved(_)) {
                 push(Ev::MainMoved);
             }
+            // Shortcuts pressed while the keyboard is in the browser's own chrome (the center
+            // search bar, a new tab, after a click on the tab list). Inside a page they come
+            // from the web engine instead.
+            if let WindowEvent::KeyboardInput { event, .. } = ev {
+                if event.state.is_pressed() {
+                    if let Some(s) = chrome_key(&event.physical_key).and_then(webview::shortcut) {
+                        push(Ev::ChromeKey(s));
+                        return EventResult::PreventDefault;
+                    }
+                }
+            }
             if matches!(ev, WindowEvent::Resized(_) | WindowEvent::Occluded(_)) {
                 if let Some(h) = w.upgrade().and_then(|ui| platform::main_hwnd(ui.window())) {
                     push(Ev::Minimized(platform::is_minimized(h)));
@@ -193,4 +204,30 @@ fn main() -> Result<(), slint::PlatformError> {
     slint::run_event_loop()?;
     b.borrow_mut().shutdown();
     Ok(())
+}
+
+/// The Windows virtual-key code of a key the shortcuts use (letters, digits, Tab, F6, comma,
+/// backslash, minus).
+fn chrome_key(k: &slint::winit_030::winit::keyboard::PhysicalKey) -> Option<u32> {
+    use slint::winit_030::winit::keyboard::{KeyCode as K, PhysicalKey};
+    let PhysicalKey::Code(c) = k else { return None };
+    let letters = [
+        K::KeyA, K::KeyB, K::KeyC, K::KeyD, K::KeyE, K::KeyF, K::KeyG, K::KeyH, K::KeyI, K::KeyJ, K::KeyK, K::KeyL, K::KeyM,
+        K::KeyN, K::KeyO, K::KeyP, K::KeyQ, K::KeyR, K::KeyS, K::KeyT, K::KeyU, K::KeyV, K::KeyW, K::KeyX, K::KeyY, K::KeyZ,
+    ];
+    let digits = [K::Digit0, K::Digit1, K::Digit2, K::Digit3, K::Digit4, K::Digit5, K::Digit6, K::Digit7, K::Digit8, K::Digit9];
+    if let Some(i) = letters.iter().position(|x| x == c) {
+        return Some(0x41 + i as u32);
+    }
+    if let Some(i) = digits.iter().position(|x| x == c) {
+        return Some(0x30 + i as u32);
+    }
+    Some(match c {
+        K::Tab => 0x09,
+        K::F6 => 0x75,
+        K::Comma => 0xBC,
+        K::Backslash => 0xDC,
+        K::Minus => 0xBD,
+        _ => return None,
+    })
 }

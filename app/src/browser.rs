@@ -1350,6 +1350,10 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
                 }
             }
             Ev::Key(id, k) => self.key(id, k),
+            Ev::ChromeKey(k) => {
+                let a = self.tabs.active().unwrap_or(TabId::MAX);
+                self.key(a, k)
+            }
             Ev::Page(id, pe) => self.page_event(id, pe),
             Ev::Dl(e) => self.download_event(e),
             Ev::DlCmd(cmd, id) => self.download_cmd(&cmd, id),

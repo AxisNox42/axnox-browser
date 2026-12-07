@@ -1,0 +1,24 @@
+[package]
+name = "axnox-browser"
+version = "0.1.0"
+edition = "2021"
+description = "AxNox Browser - light, customizable browser (Slint chrome + system webview)"
+
+[[bin]]
+name = "axnox-browser"
+path = "src/main.rs"
+
+[dependencies]
+axnox_browser = { path = ".." }
+slint = { version = "1.18", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+raw-window-handle = "0.6"
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_UI_Shell"] }
+windows-core = "0.62"
+
+[build-dependencies]
+slint-build = "1.18"

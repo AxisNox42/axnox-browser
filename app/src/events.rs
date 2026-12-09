@@ -88,6 +88,9 @@ pub enum PageEv {
     Title(String),
     Loading(bool),
     History { back: bool, forward: bool },
+    /// Ask the page itself whether it can go back / forward (macOS: WebKit has no event).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    CheckHistory,
     NewWindow(String),
     FullScreen(bool),
     Audible(bool),

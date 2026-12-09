@@ -1,0 +1,31 @@
+name: macOS build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["browser-v*"]
+    branches: [macos]
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Core and app tests
+        run: cargo test --workspace
+
+      - name: Build app bundle
+        run: bash tools/build-mac.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-macos
+          path: out/*
+          if-no-files-found: error

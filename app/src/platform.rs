@@ -9,6 +9,18 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INP
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+pub type Hwnd = HWND;
+
+/// Where the window's client area starts on screen (physical px).
+pub fn client_origin(w: &slint::Window) -> Option<(i32, i32)> {
+    let h = main_hwnd(w)?;
+    let mut p = windows::Win32::Foundation::POINT { x: 0, y: 0 };
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(h, &mut p);
+    }
+    Some((p.x, p.y))
+}
+
 /// The Win32 handle of a Slint window (through its winit window).
 pub fn main_hwnd(w: &slint::Window) -> Option<HWND> {
     use slint::winit_030::WinitWindowAccessor;

@@ -223,9 +223,19 @@ impl Page {
         }
     }
 
+    /// Opens WebView2's own find bar (it answers Ctrl+F once the page has the keyboard).
+    pub fn open_find(&self) {
+        crate::platform::send_ctrl_key(b'F');
+    }
+
     /// Page zoom, percent of normal.
     pub fn set_zoom(&self, percent: u32) {
         let _ = self.view.zoom(percent.clamp(25, 500) as f64 / 100.0);
+    }
+
+    /// Back / forward state on demand (WebView2 reports it with an event instead).
+    pub fn history(&self) -> Option<(bool, bool)> {
+        None
     }
 
     pub fn webview(&self) -> ICoreWebView2 {

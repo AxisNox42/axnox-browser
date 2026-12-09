@@ -53,6 +53,12 @@ impl History {
         Ok(())
     }
 
+    /// Forgets every visit.
+    pub fn clear(&self) -> Result<(), String> {
+        self.db.execute("DELETE FROM visits", []).map_err(err)?;
+        Ok(())
+    }
+
     /// Sets the title of a page already visited (titles arrive after the URL).
     pub fn set_title(&self, url: &str, title: &str) -> Result<(), String> {
         if title.is_empty() {
@@ -94,7 +100,9 @@ pub fn inline_completion(typed: &str, list: &[Suggestion]) -> Option<String> {
         let bare = bare.strip_prefix("www.").unwrap_or(bare);
         let host = bare.split(['/', '?', '#']).next().unwrap_or(bare);
         let path = bare.trim_end_matches('/');
-        for cand in [host, path] {
+        // into the path only once a "/" was typed (a typed site stays a site)
+        let cands: &[&str] = if typed.contains('/') { &[host, path] } else { &[host] };
+        for &cand in cands {
             let c = cand.to_lowercase();
             if c.len() > want.len() && c.starts_with(&want) && cand.is_char_boundary(typed.len()) {
                 return Some(format!("{typed}{}", &cand[typed.len()..]));

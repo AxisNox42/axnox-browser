@@ -169,3 +169,16 @@ fn split_settings_roundtrip() {
     let (back, _): (Settings, _) = load_json(&p);
     assert_eq!(back, s);
 }
+
+#[test]
+fn new_page_settings_default_for_old_files() {
+    // a 0.3.1 settings file: none of the 0.3.2 fields
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("settings.json");
+    fs::write(&p, r#"{"freeze_after_min":2,"defaults_rev":2}"#).unwrap();
+    let (s, _): (Settings, _) = load_json(&p);
+    assert_eq!((s.page_theme.as_str(), s.zoom, s.tracking.as_str()), ("dark", 100, "balanced"));
+    assert!(s.save_history);
+    // older users see the first-run page once too
+    assert!(!s.welcome_done);
+}

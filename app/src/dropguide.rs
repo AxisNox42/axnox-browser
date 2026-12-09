@@ -39,6 +39,7 @@ fn guide(owner: HWND) -> Option<HWND> {
         let ex = WINDOW_EX_STYLE(WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0);
         let h = CreateWindowExW(ex, class, w!(""), WS_POPUP, 0, 0, 1, 1, Some(owner), None, Some(inst.into()), None).ok()?;
         let _ = SetLayeredWindowAttributes(h, COLORREF(0), 70, LWA_ALPHA);
+        crate::platform::to_test_desktop(h, false);
         GUIDE.set(Some(h));
         Some(h)
     }

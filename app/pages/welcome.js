@@ -1,0 +1,169 @@
+// First-run setup (axnox://welcome). Reads and writes the same settings as the Settings page
+// through the app (IPC); every choice is saved and applied right away.
+const ENGINES = [
+  ["Google", "https://www.google.com/search?q={q}", "google.com"],
+  ["Naver", "https://search.naver.com/search.naver?query={q}", "search.naver.com"],
+  ["DuckDuckGo", "https://duckduckgo.com/?q={q}", "duckduckgo.com"],
+  ["Bing", "https://www.bing.com/search?q={q}", "bing.com"],
+];
+// [name, description, freeze minutes, discard minutes]
+const PRESETS = [
+  ["아주 가볍게", "노트북·메모리가 적을 때. 기본값", 2, 30],
+  ["균형", "자주 오가는 탭이 많을 때", 10, 120],
+  ["느긋하게", "메모리가 넉넉하고 탭을 오래 띄워 둘 때", 30, 480],
+];
+const STEPS = 5;
+const fromSettings = new URLSearchParams(location.search).get("from") === "settings";
+const $ = (id) => document.getElementById(id);
+// window.ipc is missing only in a plain-browser preview
+const send = (msg) => window.ipc?.postMessage(JSON.stringify(msg));
+
+let s = null; // current settings from the app
+let icons = {};
+let step = 0;
+
+function fmt(min) {
+  return min < 60 ? `${min}분` : `${min / 60}시간`;
+}
+
+function render() {
+  if (!s) return;
+  // 1. layout
+  for (const b of document.querySelectorAll("[data-layout]")) {
+    b.classList.toggle("on", (s.tab_layout === "top" ? "top" : "sidebar") === b.dataset.layout);
+  }
+  for (const [id, key] of [["compact", "compact"], ["restore", "restore_session"], ["animations", "animations"]]) {
+    $(id).classList.toggle("on", !!s[key]);
+  }
+  // 2. search
+  const known = ENGINES.some(([n, t]) => n === s.search.name && t === s.search.template);
+  $("engines").replaceChildren(
+    ...ENGINES.map(([name, template, host]) => {
+      const b = document.createElement("button");
+      b.className = "opt";
+      b.classList.toggle("on", known && s.search.name === name);
+      const ico = document.createElement("span");
+      ico.className = "ico";
+      if (icons[name]) {
+        ico.classList.add("img");
+        const img = document.createElement("img");
+        img.src = icons[name];
+        img.alt = "";
+        ico.append(img);
+      } else {
+        ico.textContent = name[0];
+      }
+      const grow = document.createElement("span");
+      grow.className = "grow";
+      grow.innerHTML = `<span class="nm"></span><span class="sub"></span>`;
+      grow.firstChild.textContent = name;
+      grow.lastChild.textContent = host;
+      b.append(ico, grow, radio());
+      b.onclick = () => set({ search: { name, template } });
+      return b;
+    }),
+    ...(known
+      ? []
+      : [(() => {
+          const d = document.createElement("div");
+          d.className = "opt on";
+          d.innerHTML = `<span class="grow"><span class="nm">직접 입력한 주소</span><span class="sub"></span></span>`;
+          d.querySelector(".sub").textContent = s.search.template;
+          return d;
+        })()]),
+  );
+  // 3. memory presets
+  const match = PRESETS.findIndex(([, , f, d]) => f === s.freeze_after_min && d === s.discard_after_min);
+  $("presets").replaceChildren(
+    ...PRESETS.map(([name, sub, f, d], i) => {
+      const b = document.createElement("button");
+      b.className = "opt";
+      b.classList.toggle("on", i === match);
+      b.innerHTML = `<span class="grow"><span class="nm"></span><span class="sub"></span></span><span class="val"></span>`;
+      b.querySelector(".nm").textContent = name;
+      b.querySelector(".sub").textContent = sub;
+      b.querySelector(".val").textContent = `${fmt(f)} 뒤 얼림 · ${fmt(d)} 뒤 내림`;
+      b.prepend(radio());
+      b.onclick = () => set({ freeze_after_min: f, discard_after_min: d });
+      return b;
+    }),
+    ...(match >= 0
+      ? []
+      : [(() => {
+          const d = document.createElement("div");
+          d.className = "opt on";
+          d.innerHTML = `<span class="grow"><span class="nm">지금 설정</span></span><span class="val"></span>`;
+          d.querySelector(".val").textContent = `${fmt(s.freeze_after_min)} 뒤 얼림 · ${fmt(s.discard_after_min)} 뒤 내림`;
+          return d;
+        })()]),
+  );
+}
+
+function radio() {
+  const r = document.createElement("span");
+  r.className = "radio";
+  return r;
+}
+
+let flash;
+function set(patch) {
+  if (!s) return;
+  Object.assign(s, patch);
+  render();
+  send({ cmd: "settings_set", value: s });
+  $("saved").textContent = "저장됨";
+  clearTimeout(flash);
+  flash = setTimeout(() => ($("saved").textContent = ""), 1200);
+}
+
+function go(i) {
+  step = Math.max(0, Math.min(STEPS - 1, i));
+  for (const el of document.querySelectorAll("section.step")) el.classList.toggle("on", +el.dataset.i === step);
+  for (const li of document.querySelectorAll("#steps li")) {
+    li.classList.toggle("on", +li.dataset.i === step);
+    li.classList.toggle("done", +li.dataset.i < step);
+  }
+  $("bar").style.width = `${((step + 1) / STEPS) * 100}%`;
+  $("count").textContent = `${step + 1} / ${STEPS}`;
+  $("prev").hidden = step === 0;
+  $("next").textContent = step === STEPS - 1 ? (fromSettings ? "설정으로 돌아가기" : "시작하기") : "다음";
+  if (step === 3) send({ cmd: "settings_get" }); // default browser state may have changed
+}
+
+function finish() {
+  send({ cmd: "welcome_done", close: !fromSettings });
+  if (fromSettings) location.href = "settings";
+}
+
+window.axnoxSettings = (data) => {
+  s = data.settings;
+  icons = data.engineIcons || {};
+  $("defDot").classList.toggle("ok", !!data.isDefault);
+  $("defState").textContent = data.isDefault
+    ? "이미 기본 브라우저입니다. 다른 앱의 링크가 여기서 열립니다"
+    : "아직 기본 브라우저가 아닙니다";
+  $("makeDefault").hidden = !!data.isDefault;
+  render();
+};
+
+for (const b of document.querySelectorAll("[data-layout]")) b.onclick = () => set({ tab_layout: b.dataset.layout });
+for (const [id, key] of [["compact", "compact"], ["restore", "restore_session"], ["animations", "animations"]]) {
+  $(id).onclick = () => set({ [key]: !s[key] });
+}
+for (const li of document.querySelectorAll("#steps li")) li.onclick = () => go(+li.dataset.i);
+$("prev").onclick = () => go(step - 1);
+$("next").onclick = () => (step === STEPS - 1 ? finish() : go(step + 1));
+$("skip").onclick = finish;
+$("skip").textContent = fromSettings ? "설정으로 돌아가기" : "건너뛰기";
+$("makeDefault").onclick = () => send({ cmd: "default_browser" });
+// back from Windows Settings: show whether it worked
+window.addEventListener("focus", () => send({ cmd: "settings_get" }));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) send({ cmd: "settings_get" }); });
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, textarea")) return;
+  if (e.key === "ArrowRight") go(step + 1);
+  if (e.key === "ArrowLeft") go(step - 1);
+});
+
+go(0);
+send({ cmd: "settings_get" });

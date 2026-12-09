@@ -154,7 +154,8 @@ export component MainWindow inherits Window {
     preferred-width: 1280px;
     preferred-height: 820px;
     min-width: 480px;
-    min-height: 320px;
+    // tall enough for the main menu
+    min-height: 440px;
     // The chrome color all around; the page sits on a rounded card inside it.
     background: Theme.s1;
     default-font-family: Theme.font;
@@ -299,6 +300,15 @@ export component MainWindow inherits Window {
         }
     }
 
+    // With the center search bar open, a click elsewhere closes it. This layer sits under the
+    // slide-in bars, which come out with the bar, so their tabs can still be clicked.
+    if Overlay.cmd-open: TouchArea {
+        clicked => {
+            Overlay.cmd-open = false;
+            Bridge.address-focus(false);
+        }
+    }
+
     if auto-left-on && !fullscreen: AutoBar {
         edge: 2;
         data: auto-left;
@@ -341,7 +351,7 @@ export component MainWindow inherits Window {
     }
 
     // Click anywhere outside an open menu closes it.
-    if Overlay.menu-open || Overlay.about-open || Overlay.dl-open || Overlay.tab-menu-id >= 0 || Overlay.cmd-open: TouchArea {
+    if Overlay.menu-open || Overlay.about-open || Overlay.dl-open || Overlay.tab-menu-id >= 0: TouchArea {
         clicked => {
             Overlay.menu-open = false;
             Overlay.dl-open = false;
@@ -357,10 +367,14 @@ export component MainWindow inherits Window {
     // Center search bar: appears over the page for a new tab, Ctrl+L or a click on the
     // address, and goes away when accepted, on Esc or a click elsewhere.
     property <int> cmd-rows: min(Bridge.suggestions.length, 8);
-    property <length> cmd-w: min(640px, cw - 32px);
+    // grows with the page area (half of it, 640..960px) so it does not look lost on a big screen
+    property <bool> cmd-big: cw >= 1400px;
+    property <length> cmd-w: min(cw - 32px, clamp(cw * 0.5, 640px, 960px));
+    property <length> cmd-row: cmd-big ? 44px : 38px;
+    property <length> cmd-in: cmd-big ? 56px : 44px;
     property <length> cmd-x: cx + (cw - cmd-w) / 2;
     property <length> cmd-y: cy + max(24px, ch * 0.2);
-    property <length> cmd-h: 52px + (cmd-rows > 0 ? cmd-rows * 38px + 9px : 0px);
+    property <length> cmd-h: cmd-in + 8px + (cmd-rows > 0 ? cmd-rows * cmd-row + 9px : 0px);
     Hole {
         name: "cmd";
         on: Overlay.cmd-open;
@@ -374,7 +388,9 @@ export component MainWindow inherits Window {
         y: cmd-y;
         width: cmd-w;
         height: cmd-h;
-        border-color: Theme.focus;
+        // same surface as the slide-in tab panel, no accent ring
+        background: Theme.s1;
+        border-color: Theme.border;
         function close() {
             Overlay.cmd-open = false;
             Bridge.address-focus(false);
@@ -386,18 +402,18 @@ export component MainWindow inherits Window {
         VerticalLayout {
             padding: 4px;
             HorizontalLayout {
-                height: 44px;
+                height: cmd-in;
                 padding-left: 12px;
                 padding-right: 12px;
                 spacing: 10px;
                 Path {
-                    width: 18px;
-                    height: 18px;
+                    width: cmd-big ? 22px : 18px;
+                    height: cmd-big ? 22px : 18px;
                     y: (parent.height - self.height) / 2;
                     viewbox-width: 24;
                     viewbox-height: 24;
                     commands: Icons.search;
-                    stroke: Theme.text2;
+                    stroke: Theme.text3;
                     stroke-width: 2px;
                     fill: transparent;
                 }
@@ -410,7 +426,7 @@ export component MainWindow inherits Window {
                         single-line: true;
                         color: Theme.text;
                         selection-background-color: Theme.s3;
-                        font-size: Theme.font-size + 3px;
+                        font-size: cmd-big ? Theme.font-size + 6px : Theme.font-size + 3px;
                         text <=> Overlay.cmd-text;
                         init => {
                             self.focus();
@@ -432,11 +448,10 @@ export component MainWindow inherits Window {
                         accepted => {
                             go(Overlay.sugg-index >= 0 && Overlay.sugg-index < Bridge.suggestions.length ? Bridge.suggestions[Overlay.sugg-index].url : self.text);
                         }
+                        // Focus also drops when the window does (a page that finishes loading takes
+                        // it): closing is up to the app (Esc, a click elsewhere, Ev::ChromeBlur).
                         changed has-focus => {
                             Bridge.address-focused = self.has-focus;
-                            if !self.has-focus && Overlay.cmd-open {
-                                close();
-                            }
                         }
                         key-pressed(e) => {
                             if e.text == Key.DownArrow {
@@ -460,7 +475,7 @@ export component MainWindow inherits Window {
                         vertical-alignment: center;
                         text: Overlay.cmd-new ? "검색하거나 주소 입력 — 새 탭" : "검색하거나 주소 입력";
                         color: Theme.text3;
-                        font-size: Theme.font-size + 3px;
+                        font-size: cmd-big ? Theme.font-size + 6px : Theme.font-size + 3px;
                     }
                 }
             }
@@ -472,9 +487,9 @@ export component MainWindow inherits Window {
                 padding-top: 4px;
                 for s[i] in Bridge.suggestions: Rectangle {
                     visible: i < cmd-rows;
-                    height: i < cmd-rows ? 38px : 0px;
+                    height: i < cmd-rows ? cmd-row : 0px;
                     border-radius: 6px;
-                    background: i == Overlay.sugg-index || sta.has-hover ? Theme.s3 : transparent;
+                    background: i == Overlay.sugg-index ? Theme.s3 : sta.has-hover ? Theme.s2 : transparent;
                     sta := TouchArea {
                         clicked => { go(s.url); }
                     }
@@ -482,13 +497,34 @@ export component MainWindow inherits Window {
                         padding-left: 12px;
                         padding-right: 12px;
                         spacing: 10px;
+                        // site icon, like the tab list
+                        Rectangle {
+                            width: cmd-big ? 20px : 18px;
+                            height: cmd-big ? 20px : 18px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 5px;
+                            border-width: s.has-icon ? 0 : 1px;
+                            border-color: Theme.border;
+                            if s.has-icon: Image {
+                                width: cmd-big ? 18px : 16px;
+                                height: cmd-big ? 18px : 16px;
+                                source: s.icon;
+                                image-fit: contain;
+                            }
+                            if !s.has-icon: Text {
+                                text: s.host == "" ? "·" : s.host;
+                                color: Theme.text3;
+                                font-size: 10px;
+                                font-weight: 600;
+                            }
+                        }
                         Text {
                             vertical-alignment: center;
                             overflow: elide;
                             max-width: cmd-w * 0.55;
                             text: s.title == "" ? s.url : s.title;
                             color: Theme.text;
-                            font-size: Theme.font-size;
+                            font-size: cmd-big ? Theme.font-size + 2px : Theme.font-size;
                         }
                         Text {
                             horizontal-stretch: 1;
@@ -496,7 +532,7 @@ export component MainWindow inherits Window {
                             overflow: elide;
                             text: s.url;
                             color: Theme.text3;
-                            font-size: Theme.small;
+                            font-size: cmd-big ? Theme.small + 1px : Theme.small;
                         }
                     }
                 }
@@ -506,19 +542,21 @@ export component MainWindow inherits Window {
 
     // Main menu
     property <length> menu-w: 240px;
-    property <length> menu-h: 11 * 30px + 3 * 9px + 8px;
+    property <length> menu-h: 12 * 30px + 3 * 9px + 8px;
+    // menus stay inside the window (a short window would cut off their last rows)
+    property <length> menu-top: max(4px, min(Overlay.menu-y, root.height - menu-h - 4px));
     property <length> menu-left: max(4px, Overlay.menu-x - menu-w);
     Hole {
         name: "menu";
         on: Overlay.menu-open;
         hx: menu-left;
-        hy: Overlay.menu-y;
+        hy: menu-top;
         hw: menu-w;
         hh: menu-h;
     }
     if Overlay.menu-open: Popup {
         x: menu-left;
-        y: Overlay.menu-y;
+        y: menu-top;
         width: menu-w;
         height: menu-h;
         VerticalLayout {
@@ -532,6 +570,7 @@ export component MainWindow inherits Window {
             Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.border; } }
             MenuRow { label: Bridge.compact ? "컴팩트 모드 끄기" : "컴팩트 모드 (막대 숨기기)"; keys: "Ctrl+Alt+C"; clicked => { Overlay.menu-open = false; Bridge.menu("compact"); } }
             MenuRow { label: Bridge.tabs-top ? "탭을 옆으로 (사이드바)" : "탭을 위로"; clicked => { Overlay.menu-open = false; Bridge.menu("tabside"); } }
+            MenuRow { label: "전체 화면"; keys: "F11"; clicked => { Overlay.menu-open = false; Bridge.menu("fullscreen"); } }
             Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.border; } }
             MenuRow { label: "설정"; clicked => { Overlay.menu-open = false; Bridge.menu("settings"); } }
             MenuRow { label: "UI 팩 폴더 열기"; clicked => { Overlay.menu-open = false; Bridge.menu("packdir"); } }
@@ -545,17 +584,18 @@ export component MainWindow inherits Window {
     property <bool> tmenu-pinned: Overlay.tab-menu-pinned;
     property <bool> tmenu-grouped: Overlay.tab-menu-grouped;
     property <length> tmenu-h: ((tmenu-pinned ? 4 : 3) + 2 + (tmenu-grouped ? 1 : 0)) * 30px + 8px + 60px;
+    property <length> tmenu-top: max(4px, min(Overlay.tab-menu-y, root.height - tmenu-h - 4px));
     Hole {
         name: "tabmenu";
         on: Overlay.tab-menu-id >= 0;
         hx: min(Overlay.tab-menu-x, root.width - tmenu-w - 4px);
-        hy: Overlay.tab-menu-y;
+        hy: tmenu-top;
         hw: tmenu-w;
         hh: tmenu-h;
     }
     if Overlay.tab-menu-id >= 0: Popup {
         x: min(Overlay.tab-menu-x, root.width - tmenu-w - 4px);
-        y: Overlay.tab-menu-y;
+        y: tmenu-top;
         width: tmenu-w;
         height: tmenu-h;
         VerticalLayout {

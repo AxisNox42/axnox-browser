@@ -56,6 +56,9 @@ pub enum Ev {
     FloatCmd(TabId, String),
     /// The main window moved (floating windows follow it).
     MainMoved,
+    /// Another start of the browser (a link clicked in another app) handed these over;
+    /// empty: just show the window.
+    Remote(Vec<String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +78,8 @@ pub enum Shortcut {
     SplitDown,
     Ungroup,
     Pip,
+    /// F11: the whole window, bars hidden
+    Fullscreen,
 }
 
 #[derive(Debug, Clone)]

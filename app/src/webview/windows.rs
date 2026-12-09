@@ -22,6 +22,8 @@ const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
 
 /// Marks a tab as having unsaved form input, so it is never frozen or discarded.
 const DIRTY_JS: &str = include_str!("../inject/dirty.js");
+/// Light canvas for pages that paint no background (the view's own background is dark).
+const CANVAS_JS: &str = include_str!("../inject/canvas.js");
 /// Picture-in-picture: put in a page only when PIP starts.
 pub const PIP_JS: &str = include_str!("../inject/pip.js");
 
@@ -78,6 +80,7 @@ pub fn shortcut(vk: u32) -> Option<Shortcut> {
         (true, false, false, 0x39) => Shortcut::LastTab,
         (false, false, true, _) if key == 'D' => Shortcut::FocusAddress,
         (false, false, false, 0x75) => Shortcut::FocusAddress, // F6
+        (false, false, false, 0x7A) => Shortcut::Fullscreen,   // F11
         (true, false, false, 0xBC) => Shortcut::Settings,      // Ctrl+,
         (true, false, true, _) if key == 'C' => Shortcut::Compact,
         (true, false, false, _) if key == 'J' => Shortcut::Downloads,
@@ -100,6 +103,7 @@ impl Page {
             .with_background_color((0x12, 0x13, 0x15, 255))
             .with_theme(wry::Theme::Dark)
             .with_initialization_script(DIRTY_JS)
+            .with_initialization_script(CANVAS_JS)
             .with_custom_protocol(pages::SCHEME.into(), |_id, req| pages::serve(req))
             .with_ipc_handler(move |req| {
                 let from_internal = req.uri().to_string().starts_with(pages::ORIGIN);
@@ -217,6 +221,11 @@ impl Page {
             // The window owns the region from here on.
             SetWindowRgn(hwnd, Some(rgn), true);
         }
+    }
+
+    /// Page zoom, percent of normal.
+    pub fn set_zoom(&self, percent: u32) {
+        let _ = self.view.zoom(percent.clamp(25, 500) as f64 / 100.0);
     }
 
     pub fn webview(&self) -> ICoreWebView2 {

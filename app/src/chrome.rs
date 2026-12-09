@@ -114,11 +114,15 @@ pub fn apply_layout(ui: &MainWindow, l: &Layout, compact: bool, tabs_top: bool) 
     set(Edge::Right, &|v| ui.set_auto_right_on(v), &|b| ui.set_auto_right(b));
 }
 
-/// The short badge text for a tab: first letter of the site name.
-pub fn badge(url: &str) -> String {
+/// The short badge text for a tab: first letter of the site name. An address without a
+/// name (an IP such as 127.0.0.1, or none) gives the title's first letter instead, so a row
+/// of local pages does not read as a column of "1"s.
+pub fn badge(url: &str, title: &str) -> String {
     let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
     let host = host.strip_prefix("www.").unwrap_or(&host);
-    host.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default()
+    let bare = host.trim_matches(|c| c == '[' || c == ']');
+    let from = if host.is_empty() || bare.parse::<std::net::IpAddr>().is_ok() { title } else { host };
+    from.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().collect()).unwrap_or_default()
 }
 
 /// The host a favicon is cached under ("www." dropped, so both forms share one icon).
@@ -192,7 +196,7 @@ pub fn tab_rows(
                 } else {
                     t.url.as_str()
                 }),
-                host: badge(&t.url).into(),
+                host: badge(&t.url, &t.title).into(),
                 pinned: t.pinned,
                 state: match t.state {
                     TabState::Live => 0,
@@ -241,9 +245,20 @@ pub fn set_rows<T: Clone + PartialEq + 'static>(current: ModelRc<T>, rows: Vec<T
     None
 }
 
-pub fn suggest_model(s: &[Suggestion]) -> ModelRc<SuggestData> {
+pub fn suggest_model(s: &[Suggestion], icon: &dyn Fn(&str) -> Option<slint::Image>) -> ModelRc<SuggestData> {
     ModelRc::new(VecModel::from(
-        s.iter().map(|x| SuggestData { url: x.url.as_str().into(), title: x.title.as_str().into() }).collect::<Vec<_>>(),
+        s.iter()
+            .map(|x| {
+                let i = icon(&x.url);
+                SuggestData {
+                    url: x.url.as_str().into(),
+                    title: x.title.as_str().into(),
+                    host: badge(&x.url, &x.title).into(),
+                    has_icon: i.is_some(),
+                    icon: i.unwrap_or_default(),
+                }
+            })
+            .collect::<Vec<_>>(),
     ))
 }
 

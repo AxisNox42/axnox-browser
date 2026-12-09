@@ -6,6 +6,8 @@ use wry::http::{header::CONTENT_TYPE, Request, Response};
 pub const SCHEME: &str = "axnox";
 pub const ORIGIN: &str = "https://axnox.localhost/";
 pub const NEWTAB: &str = "axnox://newtab";
+/// First-run setup, opened once after install (and from Settings > 시작).
+pub const WELCOME: &str = "axnox://welcome";
 
 /// What to give the web view for a URL the user (or the app) wants to open.
 pub fn to_load(url: &str) -> String {
@@ -32,6 +34,8 @@ pub fn serve(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let (body, mime): (&'static [u8], &str) = match path {
         "" | "newtab" => (include_bytes!("../pages/newtab.html"), "text/html; charset=utf-8"),
         "settings" => (include_bytes!("../pages/settings.html"), "text/html; charset=utf-8"),
+        "welcome" => (include_bytes!("../pages/welcome.html"), "text/html; charset=utf-8"),
+        "welcome.js" => (include_bytes!("../pages/welcome.js"), "text/javascript; charset=utf-8"),
         "settings.js" => (include_bytes!("../pages/settings.js"), "text/javascript; charset=utf-8"),
         "base.css" => (include_bytes!("../pages/base.css"), "text/css; charset=utf-8"),
         _ => {

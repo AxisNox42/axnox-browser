@@ -2,6 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>설정</title>
 <link rel="stylesheet" href="base.css">
 <style>
@@ -10,11 +11,27 @@
   h1 { font-size: 22px; font-weight: 600; }
   h2 { font-size: 13px; font-weight: 600; color: var(--text-2); margin-bottom: 8px; }
   .card { padding: 6px 18px; }
-  .row { display: flex; align-items: center; gap: 16px; min-height: 52px; border-bottom: 1px solid var(--border); }
-  .row:last-child { border-bottom: 0; }
+  .row { display: flex; align-items: center; gap: 16px; min-height: 52px; }
+  /* divider between visible rows only (a hidden last row must not leave a line) */
+  .row:not([hidden]) ~ .row:not([hidden]) { border-top: 1px solid var(--border); }
   .row .t { flex: 1; }
   .row .t small { display: block; color: var(--text-3); font-size: 12px; }
-  select, input[type=number], input[type=text] { height: 34px; border-radius: var(--r-m); border: 1px solid var(--border-strong); background: var(--s2); padding: 0 10px; }
+  /* form controls do not inherit text color: without these the text is black */
+  :root { color-scheme: dark; }
+  select, input[type=number], input[type=text] { height: 34px; border-radius: var(--r-m); border: 1px solid var(--border-strong); background: var(--s2); padding: 0 10px; color: var(--text); font: inherit; }
+  select option { background: var(--s2); color: var(--text); }
+  /* search engine picker: a <select> cannot show icons */
+  .pick { position: relative; }
+  .pick-btn { display: flex; align-items: center; gap: 8px; height: 34px; min-width: 150px; padding: 0 10px; border-radius: var(--r-m); border: 1px solid var(--border-strong); background: var(--s2); color: var(--text); font: inherit; cursor: pointer; }
+  .pick-btn:hover { background: var(--s3); }
+  .pick-btn .nm { flex: 1; text-align: left; }
+  .pick-btn .chev { color: var(--text-3); }
+  .pick .ico { width: 16px; height: 16px; flex: none; display: grid; place-items: center; border-radius: 4px; font-size: 10px; font-weight: 700; color: var(--text-2); background: var(--s3); }
+  .pick .ico img { width: 16px; height: 16px; display: block; }
+  .pick .ico.img { background: none; }
+  .pick-list { position: absolute; right: 0; top: 38px; z-index: 5; min-width: 100%; margin: 0; padding: 4px; list-style: none; border-radius: var(--r-m); border: 1px solid var(--border-strong); background: var(--s2); box-shadow: 0 8px 24px #0008; }
+  .pick-list li { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+  .pick-list li:hover, .pick-list li.on { background: var(--s3); }
   input[type=number] { width: 80px; }
   input[type=text] { width: 100%; }
   .toggle{width:36px;height:20px;border-radius:20px;background:var(--s3);border:1px solid var(--border-strong);position:relative;transition:background .25s var(--ease);flex:none}
@@ -23,24 +40,45 @@
   .toggle.on::after{transform:translateX(16px);background:var(--bg)}
   .warn { color: var(--danger); font-size: 13px; padding: 10px 0; }
   .muted { color: var(--text-3); font-size: 13px; padding: 12px 0; word-break: break-all; }
-  #saved { color: var(--text-3); font-size: 12px; }
+  #saved { color: var(--text-2); font-size: 12px; }
+  section { scroll-margin-top: 24px; }
+  /* section list beside the page on wide windows */
+  nav.toc { display: none; }
+  @media (min-width: 1120px) {
+    body { display: grid; grid-template-columns: 1fr 720px 1fr; }
+    main { grid-column: 2; max-width: none; width: 720px; padding-left: 0; padding-right: 0; }
+    nav.toc { display: grid; grid-column: 1; grid-row: 1; justify-self: end; align-self: start; position: sticky; top: 0; gap: 2px; padding: 92px 40px 0 24px; width: 260px; }
+    nav.toc a { color: var(--text-2); text-decoration: none; padding: 7px 12px; border-radius: var(--r-m); font-size: 13px; }
+    nav.toc a:hover { background: var(--s1); color: var(--text); }
+    nav.toc a.on { background: var(--s2); color: var(--text); font-weight: 600; }
+  }
+  @media (min-width: 1600px) {
+    body { grid-template-columns: 1fr 820px 1fr; font-size: 15px; }
+    main { width: 820px; }
+  }
+  .checks { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 12px 0 4px; }
+  .checks label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+  .checks input { width: 16px; height: 16px; accent-color: var(--text); }
+  #clearMsg { color: var(--text-2); font-size: 13px; }
+  #clearMsg.err { color: var(--danger); }
 </style>
 </head>
 <body>
+<nav class="toc" id="toc">
+  <a href="#s-search">검색</a><a href="#s-look">모양</a><a href="#s-view">사이트 보기</a><a href="#s-split">화면 나누기</a>
+  <a href="#s-light">가볍게</a><a href="#s-privacy">개인정보</a><a href="#s-dl">다운로드</a><a href="#s-start">시작</a><a href="#s-pack">UI 팩</a>
+</nav>
 <main>
   <h1>설정 <span id="saved"></span></h1>
 
-  <section>
+  <section id="s-search">
     <h2>검색</h2>
     <div class="card">
       <div class="row"><div class="t">검색 엔진</div>
-        <select id="engine">
-          <option value="Google">Google</option>
-          <option value="Naver">Naver</option>
-          <option value="DuckDuckGo">DuckDuckGo</option>
-          <option value="Bing">Bing</option>
-          <option value="custom">직접 입력</option>
-        </select>
+        <div class="pick" id="engine">
+          <button type="button" class="pick-btn" aria-haspopup="listbox"><span class="ico"></span><span class="nm"></span><span class="chev">⌄</span></button>
+          <ul class="pick-list" role="listbox" hidden></ul>
+        </div>
       </div>
       <div class="row" id="customRow" hidden><div class="t">검색 주소<small>검색어 자리에 {q}</small></div>
         <input type="text" id="template" spellcheck="false">
@@ -48,7 +86,7 @@
     </div>
   </section>
 
-  <section>
+  <section id="s-look">
     <h2>모양</h2>
     <div class="card">
       <div class="row"><div class="t">탭 위치<small>UI 팩에 layout.json이 있으면 팩이 정합니다</small></div>
@@ -64,7 +102,27 @@
     </div>
   </section>
 
-  <section>
+  <section id="s-view">
+    <h2>사이트 보기</h2>
+    <div class="card">
+      <div class="row"><div class="t">웹페이지 색<small>다크 모드를 지원하는 사이트가 어떤 색으로 보일지. 지원하지 않는 사이트는 그대로입니다</small></div>
+        <select id="pageTheme">
+          <option value="dark">어둡게</option>
+          <option value="light">밝게</option>
+          <option value="system">Windows 설정 따라</option>
+        </select>
+      </div>
+      <div class="row"><div class="t">기본 확대<small>모든 페이지에 적용됩니다. 페이지마다 Ctrl+마우스 휠로 따로 바꿀 수 있습니다</small></div>
+        <select id="zoom">
+          <option value="67">67%</option><option value="75">75%</option><option value="80">80%</option><option value="90">90%</option>
+          <option value="100">100%</option><option value="110">110%</option><option value="125">125%</option><option value="150">150%</option>
+          <option value="175">175%</option><option value="200">200%</option>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <section id="s-split">
     <h2>화면 나누기</h2>
     <div class="card">
       <div class="row"><div class="t">나누는 방식<small>탭 메뉴의 "오른쪽에 나란히"나 탭을 페이지 가장자리로 끌어 나눕니다. 바꾸면 바로 적용되고, 이미 나눈 화면은 그대로 둡니다</small></div>
@@ -79,10 +137,10 @@
     </div>
   </section>
 
-  <section>
+  <section id="s-light">
     <h2>가볍게</h2>
     <div class="card">
-      <div class="row"><div class="t">안 보는 탭 얼리기<small>스크립트를 멈추고 메모리를 줄입니다. 소리 나는 탭·고정 탭·입력 중인 탭은 제외</small></div>
+      <div class="row"><div class="t">안 보는 탭 얼리기<small>스크립트를 멈추고 메모리를 줄입니다. 소리 나는 탭·입력 중인 탭·받는 중인 탭·화면에 보이는 칸은 제외</small></div>
         <input type="number" id="freeze" min="1" max="600"> 분 뒤</div>
       <div class="row"><div class="t">안 보는 탭 내리기<small>페이지를 닫고 제목·주소만 남깁니다. 누르면 다시 불러옵니다</small></div>
         <input type="number" id="discard" min="1" max="1440"> 분 뒤</div>
@@ -93,7 +151,33 @@
     </div>
   </section>
 
-  <section>
+  <section id="s-privacy">
+    <h2>개인정보</h2>
+    <div class="card">
+      <div class="row"><div class="t">추적 방지<small id="trackingNote"></small></div>
+        <select id="tracking">
+          <option value="none">끔</option>
+          <option value="basic">기본</option>
+          <option value="balanced">균형 (권장)</option>
+          <option value="strict">엄격</option>
+        </select>
+      </div>
+      <div class="row"><div class="t">방문 기록 남기기<small>주소를 입력할 때 추천과 자동 완성에 쓰입니다. 끄면 새로 방문한 곳은 남지 않습니다</small></div>
+        <button class="toggle" id="saveHistory" aria-label="방문 기록 남기기"></button></div>
+      <div class="row" style="flex-wrap:wrap; padding: 10px 0"><div class="t">인터넷 사용 기록 삭제<small>지울 것을 고르세요. 되돌릴 수 없습니다</small>
+          <div class="checks">
+            <label><input type="checkbox" id="cHistory" checked> 방문 기록</label>
+            <label><input type="checkbox" id="cCache" checked> 캐시된 이미지·파일</label>
+            <label><input type="checkbox" id="cCookies"> 쿠키·사이트 데이터 <small style="display:inline">(로그인이 풀립니다)</small></label>
+            <label><input type="checkbox" id="cDownloads"> 다운로드 목록</label>
+          </div>
+          <span id="clearMsg"></span>
+        </div>
+        <button class="btn sm danger" id="clearBtn">삭제</button></div>
+    </div>
+  </section>
+
+  <section id="s-dl">
     <h2>다운로드</h2>
     <div class="card">
       <div class="row"><div class="t">저장 위치<small id="dlDir"></small></div>
@@ -104,15 +188,19 @@
     </div>
   </section>
 
-  <section>
+  <section id="s-start">
     <h2>시작</h2>
     <div class="card">
+      <div class="row"><div class="t">기본 브라우저<small id="defaultState"></small></div>
+        <button class="btn sm" id="makeDefault">기본 브라우저로 설정</button></div>
+      <div class="row"><div class="t">처음 설정<small>설치 직후 나오는 안내 화면을 다시 엽니다</small></div>
+        <button class="btn sm" id="welcome">다시 보기</button></div>
       <div class="row"><div class="t">일회성 탭도 다시 열기<small>Space에 저장한 탭은 항상 다시 열립니다. 둘 다 누를 때까지는 불러오지 않습니다</small></div>
         <button class="toggle" id="restore" aria-label="일회성 탭도 다시 열기"></button></div>
     </div>
   </section>
 
-  <section>
+  <section id="s-pack">
     <h2>UI 팩</h2>
     <div class="card">
       <div class="muted" id="packDir"></div>

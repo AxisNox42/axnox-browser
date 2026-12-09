@@ -87,7 +87,8 @@ impl FloatWin {
     pub fn when_ready(&self, tab: TabId) {
         fn attempt(w: slint::Weak<FloatWindow>, tab: TabId, left: u32) {
             let Some(ui) = w.upgrade() else { return };
-            if crate::platform::main_hwnd(ui.window()).is_some() {
+            if let Some(h) = crate::platform::main_hwnd(ui.window()) {
+                crate::platform::to_test_desktop(h, false);
                 push(Ev::FloatCmd(tab, "ready".into()));
             } else if left > 0 {
                 slint::Timer::single_shot(std::time::Duration::from_millis(20), move || attempt(w, tab, left - 1));

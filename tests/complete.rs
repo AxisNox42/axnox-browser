@@ -24,6 +24,9 @@ fn nothing_for_searches_or_no_match() {
     assert_eq!(inline_completion("yo tube", &l), None);
     assert_eq!(inline_completion("", &l), None);
     assert_eq!(inline_completion("youtube.com", &l), None);
+    // a whole site name does not run on into a long address
+    let w = list(&["https://www.youtube.com/watch?v=1&list=RD"]);
+    assert_eq!(inline_completion("youtube.com", &w), None);
     assert_eq!(inline_completion("tube", &l), None);
     // a non-ASCII start does not break on character edges
     assert_eq!(inline_completion("유튜", &l), None);

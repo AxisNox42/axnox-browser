@@ -3,6 +3,7 @@
 mod adblock;
 mod browser;
 mod chrome;
+mod default_browser;
 mod dropguide;
 mod eco;
 mod float;
@@ -13,6 +14,7 @@ mod pages;
 mod panes;
 mod platform;
 mod settings_ipc;
+mod single;
 mod webview;
 
 slint::include_modules!();
@@ -47,7 +49,7 @@ fn args() -> Args {
             "--ui-dir" => a.ui_dir = it.next().map(PathBuf::from),
             "--data-dir" => a.data_dir = it.next().map(PathBuf::from),
             "--policy-scale" => a.policy_scale = it.next().and_then(|v| v.parse().ok()).unwrap_or(1),
-            _ => a.urls.push(x),
+            _ => a.urls.push(single::to_url(&x)),
         }
     }
     a
@@ -58,10 +60,44 @@ fn local_data() -> Option<PathBuf> {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // the installer registers / unregisters the app as a browser with these
+    match std::env::args().nth(1).as_deref() {
+        Some("--register") => {
+            if let Err(e) = default_browser::register() {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        Some("--unregister") => {
+            default_browser::unregister();
+            return Ok(());
+        }
+        _ => {}
+    }
     let a = args();
-    slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select()?;
+    let test_desktop = platform::test_desktop().is_some();
+    slint::BackendSelector::new()
+        .backend_name("winit".into())
+        .renderer_name("software".into())
+        .with_winit_window_attributes_hook(move |a| {
+            // Slint's min-width/height alone does not stop the window from being resized
+            // smaller; winit's minimum does (WM_GETMINMAXINFO)
+            let a = a.with_min_inner_size(slint::winit_030::winit::dpi::LogicalSize::new(480.0, 440.0));
+            // test runs: start off screen and inactive; moved to the test desktop when ready
+            if test_desktop {
+                a.with_position(slint::winit_030::winit::dpi::PhysicalPosition::new(-32000, -32000)).with_active(false)
+            } else {
+                a
+            }
+        })
+        .select()?;
 
     let data = a.data_dir.clone().or_else(data_dir).unwrap_or_else(|| PathBuf::from("."));
+    // already running on this data folder: hand the links over and stop here
+    if single::hand_off(&data, &a.urls) {
+        return Ok(());
+    }
     let web_data = match &a.data_dir {
         Some(d) => d.join("WebView2"),
         None => local_data().map(|d| d.join("WebView2")).unwrap_or_else(|| data.join("WebView2")),
@@ -136,6 +172,20 @@ fn main() -> Result<(), slint::PlatformError> {
             // from the web engine instead.
             if let WindowEvent::KeyboardInput { event, .. } = ev {
                 if event.state.is_pressed() {
+                    // Esc closes an open menu or panel (the center search bar handles its own)
+                    use slint::winit_030::winit::keyboard::{KeyCode, PhysicalKey};
+                    if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
+                        if let Some(ui) = w.upgrade() {
+                            let ov = ui.global::<Overlay>();
+                            if ov.get_menu_open() || ov.get_tab_menu_id() >= 0 || ov.get_about_open() || ov.get_dl_open() {
+                                ov.set_menu_open(false);
+                                ov.set_tab_menu_id(-1);
+                                ov.set_about_open(false);
+                                ov.set_dl_open(false);
+                                return EventResult::PreventDefault;
+                            }
+                        }
+                    }
                     if let Some(s) = chrome_key(&event.physical_key).and_then(webview::shortcut) {
                         push(Ev::ChromeKey(s));
                         return EventResult::PreventDefault;
@@ -174,15 +224,21 @@ fn main() -> Result<(), slint::PlatformError> {
         let bg = ui_cfg.theme.s1;
         let urls = a.urls.clone();
         let restore = settings.restore_session;
+        let welcome = !settings.welcome_done && urls.is_empty();
         platform::when_window_ready(ui.as_weak(), move |h| {
             let Some(ui) = w.upgrade() else { return };
+            platform::to_test_desktop(h, true);
             platform::style_title_bar(h, (bg.0, bg.1, bg.2));
+            single::listen(&data, |urls| push(Ev::Remote(urls)));
             let mut bm = b2.borrow_mut();
             let (session, warn) = load_session(&data.join("session.json"));
             if let Some(w) = warn {
                 ui.set_notice(w.into());
             }
-            bm.restore(&session, restore, urls.is_empty());
+            bm.restore(&session, restore, urls.is_empty() && !welcome);
+            if welcome {
+                bm.open_tab(pages::WELCOME, false, true);
+            }
             for u in &urls {
                 bm.open_tab(u, false, true);
             }
@@ -225,6 +281,7 @@ fn chrome_key(k: &slint::winit_030::winit::keyboard::PhysicalKey) -> Option<u32>
     Some(match c {
         K::Tab => 0x09,
         K::F6 => 0x75,
+        K::F11 => 0x7A,
         K::Comma => 0xBC,
         K::Backslash => 0xDC,
         K::Minus => 0xBD,

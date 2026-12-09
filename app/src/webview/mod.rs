@@ -3,6 +3,8 @@
 #[cfg(windows)]
 pub mod downloads;
 #[cfg(windows)]
+pub mod profile;
+#[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 pub use windows::*;

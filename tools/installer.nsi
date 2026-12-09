@@ -53,11 +53,14 @@ Section "Install"
   WriteRegStr HKCU "${UNKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   WriteRegDWORD HKCU "${UNKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNKEY}" "NoRepair" 1
+  ; listed in Settings > Default apps (the user still picks it there)
+  ExecWait '"$INSTDIR\${EXE}" --register'
 SectionEnd
 
 ; Settings, session and the WebView2 profile live in %APPDATA% / %LOCALAPPDATA%\AxNox Browser
 ; and are kept on uninstall.
 Section "Uninstall"
+  ExecWait '"$INSTDIR\${EXE}" --unregister'
   Delete "$INSTDIR\${EXE}"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\THIRD-PARTY-NOTICES.txt"

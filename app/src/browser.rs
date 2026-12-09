@@ -48,7 +48,7 @@ pub struct Browser {
     meta: HashMap<TabId, Meta>,
     history: Option<History>,
     pub settings: Settings,
-    data: PathBuf,
+    pub data: PathBuf,
     holes: HashMap<String, [f32; 4]>,
     /// Tabs whose pages are on screen in the main window (the shown group, or the active tab).
     shown: Vec<TabId>,
@@ -232,6 +232,12 @@ impl Browser {
                 if first {
                     crate::adblock::sync(&p.webview(), crate::adblock::bundled_dir().as_deref(), self.settings.adblock);
                     dl::set_folder(&p.webview(), self.settings.download_dir.as_deref());
+                    crate::webview::profile::set_tracking(&p.webview(), &self.settings.tracking);
+                }
+                // every new view sets the profile's color scheme to dark: put the choice back
+                crate::webview::profile::set_color_scheme(&p.webview(), &self.settings.page_theme);
+                if self.settings.zoom != 100 {
+                    p.set_zoom(self.settings.zoom);
                 }
                 self.pages.insert(id, p);
                 self.unpainted.insert(id);
@@ -270,7 +276,7 @@ impl Browser {
     }
 
     /// A new-tab page with the search bar over it (nothing else to show).
-    fn blank_tab(&mut self) {
+    pub fn blank_tab(&mut self) {
         self.open_tab(pages::NEWTAB, false, true);
         self.open_command(true);
     }
@@ -295,7 +301,7 @@ impl Browser {
         self.cmd_opened = Instant::now();
         self.last_typed.clear();
         let Some(ui) = self.ui() else { return };
-        ui.global::<Bridge>().set_suggestions(chrome::suggest_model(&[]));
+        ui.global::<Bridge>().set_suggestions(chrome::suggest_model(&[], &|_| None));
         let ov = ui.global::<Overlay>();
         ov.set_sugg_index(-1);
         ov.set_cmd_new(new);
@@ -620,10 +626,27 @@ impl Browser {
         }
     }
 
+    /// A site's icon (tabs, search suggestions): memory cache, then `<data>/favicons/<host>.png`.
+    fn icon_for(&self, url: &str) -> Option<slint::Image> {
+        // the browser's own pages (new tab, settings) wear the app icon
+        if url.starts_with("axnox://") {
+            return chrome::app_icon();
+        }
+        let key = chrome::icon_key(url);
+        if !chrome::icon_file_ok(&key) {
+            return None;
+        }
+        let dir = self.data.join("favicons");
+        self.icons
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with_key(|k| std::fs::read(dir.join(format!("{k}.png"))).ok().and_then(|b| chrome::decode_icon(&b)))
+            .clone()
+    }
+
     fn refresh_tabs(&self) {
         let Some(ui) = self.ui() else { return };
         let meta = &self.meta;
-        let (icons, dir) = (&self.icons, self.data.join("favicons"));
         let board = &self.board;
         let order: Vec<TabId> = self.tabs.list().iter().map(|t| t.id).collect();
         let side = !ui.global::<Bridge>().get_tabs_top();
@@ -634,21 +657,7 @@ impl Browser {
             &groups,
             &|row| board.group_of(row[0]).filter(|_| row.len() > 1).map_or(row[0], |g| g.focus),
             &|id| meta.get(&id).is_some_and(|m| m.loading),
-            &|url| {
-                // the browser's own pages (new tab, settings) wear the app icon
-                if url.starts_with("axnox://") {
-                    return chrome::app_icon();
-                }
-                let key = chrome::icon_key(url);
-                if !chrome::icon_file_ok(&key) {
-                    return None;
-                }
-                icons
-                    .borrow_mut()
-                    .entry(key)
-                    .or_insert_with_key(|k| std::fs::read(dir.join(format!("{k}.png"))).ok().and_then(|b| chrome::decode_icon(&b)))
-                    .clone()
-            },
+            &|url| self.icon_for(url),
             &|id| board.group_of(id).is_some(),
             &|id| board.float_of(id).is_some(),
         );
@@ -657,7 +666,9 @@ impl Browser {
             br.set_tabs(fresh);
         }
         br.set_pinned_count(pinned_rows as i32);
-        br.set_active_id(self.tabs.active().map_or(-1, |a| a as i32));
+        let active = self.tabs.active().map_or(-1, |a| a as i32);
+        br.set_active_id(active);
+        br.set_active_row(groups.iter().position(|r| r.iter().any(|&id| id as i32 == active)).map_or(-1, |i| i as i32));
     }
 
     /// Rows of the tab list: in the side list a split group is one row; the top strip shows
@@ -1279,7 +1290,9 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
             Ev::Submit(text) => self.submit(&text),
             Ev::Command(text, new) => self.command(&text, new),
             Ev::ChromeBlur => {
-                if self.cmd_opened.elapsed() > Duration::from_millis(300) {
+                // a blank new-tab page has nothing to click: its own focus on load must not
+                // close the bar (PageEv::Focused hands focus back)
+                if self.cmd_opened.elapsed() > Duration::from_millis(300) && !self.active_is_blank() {
                     self.close_command();
                 }
                 // a click in the page puts the open-at-start tab panel away (not the page's own
@@ -1298,7 +1311,7 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
                 let fill = if deleting { None } else { axnox_browser::history::inline_completion(&text, &list) };
                 if let Some(ui) = self.ui() {
                     let br = ui.global::<Bridge>();
-                    br.set_suggestions(chrome::suggest_model(&list));
+                    br.set_suggestions(chrome::suggest_model(&list, &|u| self.icon_for(u)));
                     let fill = fill.unwrap_or_default();
                     br.set_completion_to(fill.len() as i32);
                     br.set_completion(fill.into());
@@ -1359,6 +1372,15 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
             Ev::DlCmd(cmd, id) => self.download_cmd(&cmd, id),
             Ev::SaveSession => self.save_session(),
             Ev::Minimized(on) => self.set_minimized(on),
+            Ev::Remote(urls) => {
+                // like typing it in the search bar: closes the bar, an empty new tab is reused
+                for u in &urls {
+                    self.command(u, true);
+                }
+                if let Some(h) = self.owner() {
+                    platform::bring_to_front(h);
+                }
+            }
             Ev::Tick => {
                 let p = self.settings.policy();
                 let p = axnox_browser::tabs::Policy {
@@ -1417,6 +1439,7 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
             "devtools" => self.active_page().map_or((), Page::devtools),
             "settings" => self.open_settings(),
 "compact" => self.toggle_compact(),
+            "fullscreen" => self.toggle_fullscreen(),
             "downloads" => self.show_downloads(true),
             "notices" => {
                 if let Some(f) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("THIRD-PARTY-NOTICES.txt"))) {
@@ -1482,6 +1505,7 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
             }
             Shortcut::Settings => self.open_settings(),
             Shortcut::Compact => self.toggle_compact(),
+            Shortcut::Fullscreen => self.toggle_fullscreen(),
             Shortcut::Downloads => self.show_downloads(true),
             Shortcut::SplitRight => self.split_new(Side::Right),
             Shortcut::SplitDown => self.split_new(Side::Bottom),
@@ -1494,6 +1518,16 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
         }
     }
 
+    /// F11: the page fills the screen with the bars hidden; F11 again comes back.
+    fn toggle_fullscreen(&mut self) {
+        if let Some(ui) = self.ui() {
+            let on = !ui.window().is_fullscreen();
+            self.close_overlays();
+            ui.set_fullscreen(on);
+            ui.window().set_fullscreen(on);
+        }
+    }
+
     fn page_event(&mut self, id: TabId, pe: PageEv) {
         let now = self.now();
         let active = self.tabs.active() == Some(id);
@@ -1502,7 +1536,7 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
                 if let Some(t) = self.tabs.get_mut(id) {
                     t.url = url.clone();
                 }
-                if let Some(h) = &self.history {
+                if let Some(h) = self.history.as_ref().filter(|_| self.settings.save_history) {
                     let title = self.tabs.get(id).map(|t| t.title.clone()).unwrap_or_default();
                     let _ = h.visit(&url, &title, unix_now());
                 }
@@ -1579,6 +1613,13 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
             PageEv::FormDirty(on) => self.tabs.set_form_dirty(id, on, now),
             PageEv::Focused => {
                 self.close_overlays();
+                // the blank new-tab page took focus as it loaded: typing goes to the open bar
+                let bar_open = self.ui().is_some_and(|ui| ui.global::<Overlay>().get_cmd_open());
+                if bar_open && active && self.active_is_blank() {
+                    if let Some(p) = self.pages.get(&id) {
+                        p.focus_parent();
+                    }
+                }
                 // a click in another pane of the split makes it the active tab
                 if !active && self.shown.contains(&id) {
                     self.board.set_focus(id);
@@ -1622,6 +1663,20 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
                 ui.global::<crate::Theme>().set_anim(if s.animations { 150 } else { 0 });
             }
         }
+        // profile-wide: any page will do
+        if let Some(p) = self.pages.values().next() {
+            if s.page_theme != self.settings.page_theme {
+                crate::webview::profile::set_color_scheme(&p.webview(), &s.page_theme);
+            }
+            if s.tracking != self.settings.tracking {
+                crate::webview::profile::set_tracking(&p.webview(), &s.tracking);
+            }
+        }
+        if s.zoom != self.settings.zoom {
+            for p in self.pages.values() {
+                p.set_zoom(s.zoom);
+            }
+        }
         let relayout = s.compact != self.settings.compact
             || s.tab_layout != self.settings.tab_layout
             || s.sidebar_width != self.settings.sidebar_width;
@@ -1634,6 +1689,24 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
             if let Some(ui) = self.ui() {
                 ui.set_notice(e.into());
             }
+        }
+    }
+
+    /// Settings > 개인정보 > 인터넷 사용 기록 삭제. The engine part finishes later: `done(ok)`.
+    pub fn clear_browsing(&mut self, history: bool, cookies: bool, cache: bool, downloads: bool, done: impl FnOnce(bool) + 'static) {
+        let mut ok = true;
+        if history {
+            if let Some(h) = &self.history {
+                ok &= h.clear().map_err(|e| crate::log::line(&e)).is_ok();
+            }
+        }
+        if downloads {
+            self.download_cmd("clear", 0);
+        }
+        match self.pages.values().next() {
+            Some(p) => crate::webview::profile::clear_data(&p.webview(), cookies, cache, move |r| done(ok && r)),
+            // no page yet: nothing of the engine's is loaded to clear from here
+            None => done(ok && !(cookies || cache)),
         }
     }
 

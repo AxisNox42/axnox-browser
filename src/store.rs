@@ -46,6 +46,16 @@ pub struct Settings {
     pub split_mode: String,
     /// Keep floating windows inside the main window's page area.
     pub float_confine: bool,
+    /// What pages see as `prefers-color-scheme`: `"dark"` (default), `"light"`, `"system"`.
+    pub page_theme: String,
+    /// Zoom for every page, percent (Ctrl+wheel still changes one page).
+    pub zoom: u32,
+    /// WebView2 tracking prevention: `"none"`, `"basic"`, `"balanced"` (default), `"strict"`.
+    pub tracking: String,
+    /// Keep visited pages for address suggestions.
+    pub save_history: bool,
+    /// The first-run setup page (`axnox://welcome`) was finished or skipped.
+    pub welcome_done: bool,
     /// Which built-in defaults this file has seen (old files: 0). See [`Settings::upgrade`].
     #[serde(default)]
     pub defaults_rev: u32,
@@ -67,6 +77,11 @@ impl Default for Settings {
             download_ask: false,
             split_mode: "simple".into(),
             float_confine: true,
+            page_theme: "dark".into(),
+            zoom: 100,
+            tracking: "balanced".into(),
+            save_history: true,
+            welcome_done: false,
             defaults_rev: DEFAULTS_REV,
         }
     }

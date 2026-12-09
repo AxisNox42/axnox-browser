@@ -33,6 +33,21 @@ pub fn when_window_ready(w: slint::Weak<crate::MainWindow>, f: impl FnOnce(HWND)
     attempt(w, Box::new(f), 250);
 }
 
+/// Restores a minimized window and puts it in front (allowed: the process that started us
+/// called AllowSetForegroundWindow).
+pub fn bring_to_front(h: HWND) {
+    if test_desktop().is_some() {
+        return; // never switch the user's desktop during a test
+    }
+    use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_RESTORE};
+    unsafe {
+        if is_minimized(h) {
+            let _ = ShowWindow(h, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(h);
+    }
+}
+
 pub fn is_minimized(h: HWND) -> bool {
     unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(h).as_bool() }
 }
@@ -72,6 +87,40 @@ pub fn send_ctrl_key(key: u8) {
     let inputs = [ev(VK_CONTROL, false), ev(k, false), ev(k, true), ev(VK_CONTROL, true)];
     unsafe {
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+/// Smoke tests on another virtual desktop: `AXNOX_TEST_DESKTOP=<desktop GUID>` (from
+/// `HKCU\...\Explorer\VirtualDesktops\VirtualDesktopIDs`). Windows lets a process move only
+/// its own windows there, so the app does it itself; new windows start off screen until moved.
+pub fn test_desktop() -> Option<windows::core::GUID> {
+    static G: std::sync::OnceLock<Option<windows::core::GUID>> = std::sync::OnceLock::new();
+    *G.get_or_init(|| {
+        let s = std::env::var("AXNOX_TEST_DESKTOP").ok()?;
+        let hex: String = s.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+        (hex.len() == 32).then(|| u128::from_str_radix(&hex, 16).ok()).flatten().map(windows::core::GUID::from_u128)
+    })
+}
+
+/// Moves `h` to the test desktop (if any); `place`: then back on screen at (40, 40).
+pub fn to_test_desktop(h: HWND, place: bool) {
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
+    let Some(g) = test_desktop() else { return };
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        match CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL) {
+            Ok(m) => {
+                if let Err(e) = m.MoveWindowToDesktop(h, &g) {
+                    crate::log::line(&format!("test desktop: {e}"));
+                }
+            }
+            Err(e) => crate::log::line(&format!("test desktop: {e}")),
+        }
+        if place {
+            let _ = SetWindowPos(h, None, 40, 40, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
     }
 }
 

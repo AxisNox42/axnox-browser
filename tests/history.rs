@@ -76,3 +76,14 @@ fn persists_on_disk() {
     History::open(&p).unwrap().visit("https://a.com/", "A", 1).unwrap();
     assert_eq!(History::open(&p).unwrap().suggest("a", 8).unwrap().len(), 1);
 }
+
+#[test]
+fn clear_forgets_everything() {
+    let h = History::open_in_memory().unwrap();
+    h.visit("https://a.com/", "A", 1).unwrap();
+    h.visit("https://b.com/", "B", 2).unwrap();
+    h.clear().unwrap();
+    assert!(h.suggest("", 8).unwrap().is_empty());
+    h.visit("https://c.com/", "C", 3).unwrap();
+    assert_eq!(h.suggest("c", 8).unwrap().len(), 1);
+}

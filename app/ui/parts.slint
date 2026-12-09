@@ -240,7 +240,8 @@ component TabItem inherits Rectangle {
         // Always there (hidden until hover) so moving onto it does not take it away: the tab's
         // own hover turns off while the pointer is over the button.
         // on a saved Space tab the X puts the page to sleep; the tab stays
-        if !tab.pinned || vertical: xb := IconButton {
+        // narrow top tabs: only the active one keeps its X, the rest keep room for the title
+        if (!tab.pinned || vertical) && (vertical || active || root.width >= 130px): xb := IconButton {
             y: (parent.height - self.height) / 2;
             box: 22px;
             icon: Icons.close;
@@ -261,7 +262,7 @@ export component TabStrip inherits Rectangle {
     property <int> n: Bridge.tabs.length;
     property <int> np: Bridge.pinned-count;
     property <length> plus-w: plus && !vertical ? 34px : 0px;
-    property <length> tw: vertical ? self.width : clamp((self.width - plus-w) / max(n, 1), 72px, 240px);
+    property <length> tw: vertical ? self.width : clamp((self.width - plus-w) / max(n, 1), 110px, 240px);
     property <length> th: vertical ? 36px * Theme.density : self.height;
     // side list sections
     property <length> head-h: 26px;
@@ -278,8 +279,32 @@ export component TabStrip inherits Rectangle {
         return i < np ? head-h + i * th : temp-y + (i - np) * th;
     }
     clip: true;
-    Flickable {
-        content-width: vertical ? root.width : max(root.width, n * tw + plus-w);
+    // keep the active tab in view (a short window, many tabs, a tab opened at the end)
+    property <int> act-row: Bridge.active-row;
+    changed act-row => { root.reveal(); }
+    changed n => { root.reveal(); }
+    changed height => { root.reveal(); }
+    changed width => { root.reveal(); }
+    function reveal() {
+        if act-row < 0 { return; }
+        if vertical {
+            if root.row-y(act-row) < -fl.viewport-y {
+                fl.viewport-y = -root.row-y(act-row);
+            } else if root.row-y(act-row) + th > -fl.viewport-y + root.height {
+                fl.viewport-y = min(0px, root.height - root.row-y(act-row) - th);
+            }
+        } else {
+            if act-row * tw < -fl.viewport-x {
+                fl.viewport-x = -act-row * tw;
+            } else if (act-row + 1) * tw > -fl.viewport-x + fl.width {
+                fl.viewport-x = min(0px, fl.width - (act-row + 1) * tw);
+            }
+        }
+    }
+    fl := Flickable {
+        x: 0;
+        width: vertical ? root.width : root.width - plus-w;
+        content-width: vertical ? root.width : max(self.width, n * tw);
         content-height: vertical ? max(root.height, temp-y + (n - np) * th) : root.height;
         if vertical: Text {
             x: 10px;
@@ -380,12 +405,13 @@ export component TabStrip inherits Rectangle {
                 }
             }
         }
-        if plus && !vertical: IconButton {
-            x: n * tw + 2px;
-            y: (parent.height - self.height) / 2;
-            icon: Icons.plus;
-            clicked => { Bridge.new-tab(); }
-        }
+    }
+    // after the last tab, or held at the right edge while the tabs scroll
+    if plus && !vertical: IconButton {
+        x: min(n * tw + fl.viewport-x, root.width - plus-w) + 2px;
+        y: (parent.height - self.height) / 2;
+        icon: Icons.plus;
+        clicked => { Bridge.new-tab(); }
     }
 }
 
@@ -694,7 +720,8 @@ export component AutoBar inherits Rectangle {
             Overlay.peek-tabs = false;
         }
     }
-    property <bool> shown: hovering || keep || (vertical && Overlay.peek-tabs)
+    // the tab panel also comes out while the center search bar is open (Ctrl+T, Ctrl+L)
+    property <bool> shown: hovering || keep || (vertical && (Overlay.peek-tabs || Overlay.cmd-open))
         || (data.has-address && Bridge.address-focused) || Overlay.menu-open || Overlay.tab-menu-id >= 0
 ;
     property <length> px: edge == 2 ? area-x + inset : edge == 3 ? area-x + area-w - s - inset : area-x;

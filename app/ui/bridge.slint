@@ -45,6 +45,10 @@ export struct BarData {
 export struct SuggestData {
     url: string,
     title: string,
+    // site icon (same cache as tabs); `host` is the letter shown when there is none
+    host: string,
+    has-icon: bool,
+    icon: image,
 }
 
 // One row of the downloads panel. state: 0 running, 1 paused, 2 done, 3 failed/cancelled,
@@ -94,6 +98,8 @@ export global Bridge {
     callback tab-drop-page(int, length, length);
     in property <[TabData]> tabs;
     in property <int> active-id: -1;
+    // row of the active tab in `tabs` (-1: none), to scroll it into view
+    in property <int> active-row: -1;
     in-out property <string> address;
     in property <bool> loading;
     in property <bool> can-back;

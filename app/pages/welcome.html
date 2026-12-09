@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>처음 설정</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  :root { color-scheme: dark; --app: #6c7bff; }
+  html, body { height: 100%; overflow: hidden; }
+  /* header and footer stay; only the middle scrolls (a short window keeps 다음 in reach) */
+  body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+  .scroll { overflow-y: auto; display: grid; }
+
+  header { display: flex; align-items: center; gap: 12px; padding: 18px 28px; }
+  header .mark { width: 22px; height: 22px; border-radius: 5px; background: var(--app); display: grid; place-items: center; flex: none; }
+  header .mark svg { width: 14px; height: 14px; stroke: #fff; fill: none; stroke-width: 2.6; stroke-linecap: square; stroke-linejoin: miter; }
+  header .name { font-weight: 600; }
+  header .gap { flex: 1; }
+
+  .wrap { width: 100%; max-width: 920px; margin: 0 auto; align-self: center; padding: 8px 28px 40px; display: grid; grid-template-columns: 200px 1fr; gap: 40px; align-items: start; }
+
+  /* step rail */
+  ol.steps { list-style: none; display: grid; gap: 2px; padding-top: 6px; }
+  ol.steps li { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 10px; border-radius: var(--r-m); color: var(--text-2); cursor: pointer; }
+  ol.steps li:hover { background: var(--s1); color: var(--text); }
+  ol.steps li .n { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; border: 1px solid var(--border-strong); color: var(--text-2); flex: none; }
+  ol.steps li.done .n { background: var(--s3); border-color: var(--s3); color: var(--text); }
+  ol.steps li.on { background: var(--s2); color: var(--text); font-weight: 600; }
+  ol.steps li.on .n { background: var(--text); border-color: var(--text); color: var(--bg); }
+
+  /* one step */
+  section.step { display: none; animation: in .22s var(--ease); }
+  section.step.on { display: block; }
+  @keyframes in { from { opacity: 0; transform: translateY(6px); } }
+  @media (prefers-reduced-motion: reduce) { section.step { animation: none; } }
+  .kicker { font-size: 13px; color: var(--text-2); font-weight: 600; margin-bottom: 6px; }
+  h1 { font-size: 26px; line-height: 1.3; font-weight: 700; letter-spacing: -.01em; }
+  .lead { color: var(--text-2); margin: 8px 0 22px; max-width: 560px; }
+
+  /* tab layout choices: small drawings of the window */
+  .layouts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .choice { text-align: left; padding: 12px; border-radius: var(--r-l); border: 1px solid var(--border); background: var(--s1); color: var(--text); display: grid; gap: 10px; transition: border-color .18s var(--ease), background .18s var(--ease); }
+  .choice:hover { background: var(--s2); }
+  .choice.on { border-color: var(--text); background: var(--s2); }
+  .choice .t { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .choice .t small { font-weight: 400; color: var(--text-2); font-size: 12px; margin-left: auto; }
+  .radio { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--border-strong); flex: none; position: relative; }
+  .on > .t .radio, .on > .radio { border-color: var(--text); }
+  .on > .t .radio::after, .on > .radio::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--text); }
+
+  .win { height: 132px; border-radius: 8px; background: #0b0c0d; border: 1px solid var(--border); display: grid; gap: 4px; padding: 4px; }
+  .win.side { grid-template-columns: 30% 1fr; }
+  .win.top { grid-template-rows: 18px 1fr; }
+  .win .bar { background: var(--s2); border-radius: 4px; padding: 5px; display: flex; gap: 4px; }
+  .win.side .bar { flex-direction: column; }
+  .win .bar i { display: block; background: var(--s3); border-radius: 3px; }
+  .win.side .bar i { height: 9px; }
+  .win.side .bar i.a { background: var(--border-strong); }
+  .win.top .bar { padding: 3px 4px; }
+  .win.top .bar i { width: 18%; }
+  .win.top .bar i.a { background: var(--border-strong); }
+  .win .page { background: var(--s1); border-radius: 4px; padding: 10px; display: grid; align-content: start; gap: 6px; }
+  .win .page i { display: block; height: 6px; border-radius: 3px; background: var(--s3); }
+  .win .page i:nth-child(1) { width: 55%; height: 9px; }
+  .win .page i:nth-child(2) { width: 80%; }
+  .win .page i:nth-child(3) { width: 70%; }
+
+  /* rows (same look as Settings) */
+  .card { padding: 4px 18px; margin-top: 14px; }
+  .row { display: flex; align-items: center; gap: 16px; min-height: 58px; }
+  .row:not([hidden]) ~ .row:not([hidden]) { border-top: 1px solid var(--border); }
+  .row .t { flex: 1; }
+  .row .t small { display: block; color: var(--text-2); font-size: 12px; }
+  .toggle { width: 36px; height: 20px; border-radius: 20px; background: var(--s3); border: 1px solid var(--border-strong); position: relative; transition: background .25s var(--ease); flex: none; }
+  .toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text-2); transition: transform .25s var(--ease), background .25s var(--ease); }
+  .toggle.on { background: var(--text); border-color: var(--text); }
+  .toggle.on::after { transform: translateX(16px); background: var(--bg); }
+
+  /* list choices (search engine, memory presets) */
+  .list { display: grid; gap: 8px; }
+  .opt { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 8px 16px; border-radius: var(--r-m); border: 1px solid var(--border); background: var(--s1); color: var(--text); text-align: left; transition: border-color .18s var(--ease), background .18s var(--ease); }
+  .opt:hover { background: var(--s2); }
+  .opt.on { border-color: var(--text); background: var(--s2); }
+  .opt .nm { font-weight: 600; }
+  .opt .sub { color: var(--text-2); font-size: 13px; }
+  .opt .grow { flex: 1; display: grid; }
+  .opt .ico { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: var(--text); background: var(--s3); flex: none; }
+  .opt .ico img { width: 18px; height: 18px; }
+  .opt .ico.img { background: none; }
+  .opt .val { color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  /* default browser */
+  .state { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-radius: var(--r-m); background: var(--s1); border: 1px solid var(--border); margin-bottom: 14px; }
+  .state .dot.ok { background: var(--ok); }
+
+  /* shortcuts */
+  .keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 24px; margin-top: 4px; }
+  .keys div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; border-bottom: 1px solid var(--border); }
+  kbd { font: 600 12px/1 var(--font-ui); color: var(--text); background: var(--s3); border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 5px; padding: 4px 7px; white-space: nowrap; }
+  .note { color: var(--text-2); font-size: 13px; margin-top: 18px; }
+
+  footer { border-top: 1px solid var(--border); background: var(--bg); }
+  footer .in { max-width: 920px; margin: 0 auto; padding: 14px 28px; display: flex; align-items: center; gap: 12px; }
+  .prog { flex: 1; height: 4px; border-radius: 4px; background: var(--s3); overflow: hidden; max-width: 240px; }
+  .prog i { display: block; height: 100%; background: var(--app); border-radius: 4px; transition: width .3s var(--ease); }
+  #count { color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+  footer .gap { flex: 1; }
+  #saved { color: var(--text-2); font-size: 12px; }
+
+  /* big windows: larger type and drawings instead of a small island in empty space */
+  @media (min-width: 1500px) and (min-height: 820px) {
+    html, body { font-size: 16px; }
+    .wrap, footer .in { max-width: 1180px; }
+    .wrap { grid-template-columns: 240px 1fr; gap: 56px; }
+    h1 { font-size: 34px; }
+    .lead { font-size: 16px; max-width: 680px; }
+    .kicker { font-size: 14px; }
+    ol.steps li { height: 46px; font-size: 15px; }
+    .win { height: 190px; }
+    .opt { min-height: 64px; }
+    .row .t small, .opt .sub, .opt .val, .note { font-size: 14px; }
+    .btn { height: 42px; padding: 0 20px; }
+  }
+  @media (min-width: 1900px) and (min-height: 1100px) {
+    .wrap, footer .in, header { zoom: 1.3; }
+  }
+  @media (max-width: 720px) {
+    .wrap { grid-template-columns: 1fr; gap: 16px; padding: 4px 16px 20px; }
+    ol.steps { display: flex; overflow-x: auto; }
+    ol.steps li { flex: none; }
+    ol.steps li .lb { display: none; }
+    ol.steps li.on .lb { display: inline; }
+    header, footer .in { padding-left: 16px; padding-right: 16px; }
+    .layouts, .keys { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 6 L11 12 L5 18 M12 6 L18 12 L12 18"/></svg></span>
+  <span class="name">AxNox Browser</span>
+  <span class="gap"></span>
+  <button class="btn ghost sm" id="skip">건너뛰기</button>
+</header>
+
+<div class="scroll"><div class="wrap">
+  <ol class="steps" id="steps">
+    <li data-i="0"><span class="n">1</span><span class="lb">탭 배치</span></li>
+    <li data-i="1"><span class="n">2</span><span class="lb">검색 엔진</span></li>
+    <li data-i="2"><span class="n">3</span><span class="lb">메모리</span></li>
+    <li data-i="3"><span class="n">4</span><span class="lb">기본 브라우저</span></li>
+    <li data-i="4"><span class="n">5</span><span class="lb">단축키</span></li>
+  </ol>
+
+  <main>
+    <section class="step" data-i="0">
+      <div class="kicker">처음 설정 · 바꾸는 대로 이 창에 바로 적용됩니다</div>
+      <h1>탭을 어디에 둘까요?</h1>
+      <p class="lead">탭이 많아도 제목이 잘리지 않는 옆 막대를 기본으로 권합니다. 나중에 설정이나 메뉴(⋯)에서 언제든 바꿀 수 있습니다.</p>
+      <div class="layouts">
+        <button class="choice" data-layout="sidebar">
+          <div class="win side" aria-hidden="true"><div class="bar"><i></i><i class="a"></i><i></i><i></i></div><div class="page"><i></i><i></i><i></i></div></div>
+          <div class="t"><span class="radio"></span>옆 (사이드바)<small>권장</small></div>
+        </button>
+        <button class="choice" data-layout="top">
+          <div class="win top" aria-hidden="true"><div class="bar"><i class="a"></i><i></i><i></i></div><div class="page"><i></i><i></i><i></i></div></div>
+          <div class="t"><span class="radio"></span>위 (가로 탭)<small>익숙한 배치</small></div>
+        </button>
+      </div>
+      <div class="card">
+        <div class="row"><div class="t">컴팩트 모드<small>막대를 숨겨 페이지를 넓게 씁니다. 창 가장자리에 마우스를 대면 나옵니다 (Ctrl+Alt+C)</small></div>
+          <button class="toggle" id="compact" aria-label="컴팩트 모드"></button></div>
+      </div>
+    </section>
+
+    <section class="step" data-i="1">
+      <div class="kicker">처음 설정</div>
+      <h1>무엇으로 검색할까요?</h1>
+      <p class="lead">주소가 아닌 말을 입력하면 이 검색 엔진으로 찾습니다. 다른 검색 주소는 설정에서 직접 넣을 수 있습니다.</p>
+      <div class="list" id="engines"></div>
+    </section>
+
+    <section class="step" data-i="2">
+      <div class="kicker">처음 설정</div>
+      <h1>안 보는 탭은 얼마나 아낄까요?</h1>
+      <p class="lead">보지 않는 탭은 잠시 뒤 얼리고(스크립트 멈춤), 더 지나면 내려서(페이지 닫고 제목만 남김) 메모리를 돌려받습니다. 소리 나는 탭, 입력 중인 탭, 받는 중인 탭은 건드리지 않습니다.</p>
+      <div class="list" id="presets"></div>
+      <div class="card">
+        <div class="row"><div class="t">일회성 탭도 다시 열기<small>Space에 저장한 탭은 항상 다시 열립니다. 켜면 아래쪽 일회성 탭도 다음 실행 때 돌아옵니다</small></div>
+          <button class="toggle" id="restore" aria-label="일회성 탭도 다시 열기"></button></div>
+        <div class="row"><div class="t">애니메이션<small>떠 있는 탭 패널이 미끄러져 나오는 것 같은 짧은 움직임</small></div>
+          <button class="toggle" id="animations" aria-label="애니메이션"></button></div>
+      </div>
+    </section>
+
+    <section class="step" data-i="3">
+      <div class="kicker">처음 설정</div>
+      <h1>링크를 AxNox Browser로 열까요?</h1>
+      <p class="lead">기본 브라우저로 정하면 메일·메신저 같은 다른 앱에서 누른 링크가 여기서 열립니다. Windows가 직접 고르게 하므로, 버튼을 누르면 Windows 기본 앱 화면이 열리고 거기서 '기본값으로 설정'을 누르면 됩니다.</p>
+      <div class="state"><span class="dot" id="defDot"></span><span id="defState">확인하는 중…</span></div>
+      <button class="btn" id="makeDefault">기본 브라우저로 설정</button>
+    </section>
+
+    <section class="step" data-i="4">
+      <div class="kicker">준비됐습니다</div>
+      <h1>이것만 알면 됩니다</h1>
+      <p class="lead">주소와 검색은 창 가운데 뜨는 검색바에서 합니다. 탭을 페이지 가장자리로 끌면 화면이 나뉩니다.</p>
+      <div class="keys">
+        <div><span>새 탭 · 검색</span><kbd>Ctrl+T</kbd></div>
+        <div><span>지금 주소 고치기</span><kbd>Ctrl+L</kbd></div>
+        <div><span>닫은 탭 다시 열기</span><kbd>Ctrl+Shift+T</kbd></div>
+        <div><span>컴팩트 모드</span><kbd>Ctrl+Alt+C</kbd></div>
+        <div><span>오른쪽에 나란히</span><kbd>Ctrl+Alt+\</kbd></div>
+        <div><span>영상 PIP</span><kbd>Ctrl+Alt+P</kbd></div>
+        <div><span>다운로드</span><kbd>Ctrl+J</kbd></div>
+        <div><span>설정</span><kbd>Ctrl+,</kbd></div>
+        <div><span>전체 화면</span><kbd>F11</kbd></div>
+        <div><span>메뉴·창 닫기</span><kbd>Esc</kbd></div>
+      </div>
+      <p class="note">모양을 더 바꾸고 싶으면 설정 › UI 팩 폴더에 <code>layout.json</code>·<code>theme.json</code>을 넣으세요. 이 화면은 설정 › 시작 › 처음 설정에서 다시 볼 수 있습니다.</p>
+    </section>
+  </main>
+</div></div>
+
+<footer>
+  <div class="in">
+    <div class="prog"><i id="bar"></i></div>
+    <span id="count"></span>
+    <span id="saved"></span>
+    <span class="gap"></span>
+    <button class="btn ghost" id="prev">이전</button>
+    <button class="btn primary" id="next">다음</button>
+  </div>
+</footer>
+<script src="welcome.js"></script>
+</body>
+</html>

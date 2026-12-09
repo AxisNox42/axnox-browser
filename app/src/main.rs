@@ -241,6 +241,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let urls = a.urls.clone();
         let restore = settings.restore_session;
         let welcome = !settings.welcome_done && urls.is_empty();
+        // links from other apps (the window exists, the event loop hasn't run yet)
+        #[cfg(target_os = "macos")]
+        default_browser::install_url_handler();
         platform::when_window_ready(ui.as_weak(), move |h| {
             let Some(ui) = w.upgrade() else { return };
             platform::to_test_desktop(h, true);

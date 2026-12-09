@@ -14,6 +14,7 @@ use wry::{NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBu
 const DIRTY_JS: &str = include_str!("../inject/dirty.js");
 const CANVAS_JS: &str = include_str!("../inject/canvas.js");
 const KEYS_JS: &str = include_str!("keys.js");
+const FIND_JS: &str = include_str!("find.js");
 pub const PIP_JS: &str = include_str!("../inject/pip.js");
 
 pub struct Engine {
@@ -37,6 +38,10 @@ impl Engine {
 
 pub struct Page {
     pub view: WebView,
+    /// Size (physical px), corner radius and holes: together they make the layer mask.
+    size: (i32, i32),
+    radius: i32,
+    holes: Vec<[i32; 4]>,
 }
 
 /// Random per run: messages from `keys.js` start with it (a site cannot read it).
@@ -159,6 +164,7 @@ impl Page {
             .with_initialization_script(&keys)
             .with_initialization_script(DIRTY_JS)
             .with_initialization_script(CANVAS_JS)
+            .with_initialization_script(FIND_JS)
             .with_custom_protocol(pages::SCHEME.into(), |_id, req| pages::serve(req))
             .with_ipc_handler(move |req| {
                 let from_internal = req.uri().to_string().starts_with(pages::ORIGIN);
@@ -181,12 +187,14 @@ impl Page {
                 push(Ev::Page(id, PageEv::CheckHistory));
             })
             .with_document_title_changed_handler(move |t| push(Ev::Page(id, PageEv::Title(t))))
+            .with_download_started_handler(move |url, path| super::downloads::started(id, url, path))
+            .with_download_completed_handler(super::downloads::completed)
             .with_new_window_req_handler(move |url, _| {
                 push(Ev::Page(id, PageEv::NewWindow(url)));
                 NewWindowResponse::Deny
             });
         let view = b.build_as_child(parent).map_err(|e| format!("웹 페이지를 만들지 못했습니다: {e}"))?;
-        Ok(Page { view })
+        Ok(Page { view, size: (0, 0), radius: 0, holes: Vec::new() })
     }
 
     fn wk(&self) -> *mut AnyObject {
@@ -230,26 +238,49 @@ impl Page {
         let _ = self.view.evaluate_script(js);
     }
 
-    /// Places the page (physical pixels, relative to the parent window). The rounded card
-    /// corner is not drawn on macOS yet.
-    pub fn set_bounds(&mut self, x: i32, y: i32, w: i32, h: i32, _radius: i32) {
+    /// Places the page (physical pixels, relative to the parent window), with rounded corners.
+    pub fn set_bounds(&mut self, x: i32, y: i32, w: i32, h: i32, radius: i32) {
         let _ = self.view.set_bounds(Rect {
             position: PhysicalPosition::new(x, y).into(),
             size: PhysicalSize::new(w.max(1) as u32, h.max(1) as u32).into(),
         });
+        if (w, h) != self.size || radius != self.radius {
+            self.size = (w, h);
+            self.radius = radius;
+            self.apply_mask();
+        }
     }
 
-    /// Moving pages between windows comes with floating windows on macOS.
-    pub fn reparent(&self, _window: isize) -> std::result::Result<(), String> {
-        Err("Mac에서는 페이지를 다른 창으로 옮길 수 없습니다".into())
+    /// Clips the page's layer: rounded corners, minus the holes (even-odd path).
+    fn apply_mask(&self) {
+        unsafe { mask::apply(self.wk(), self.size, self.radius, &self.holes) }
+    }
+
+    /// Moves the page into another window (`window` is an NSWindow).
+    pub fn reparent(&self, window: isize) -> std::result::Result<(), String> {
+        use wry::WebViewExtMacOS;
+        if window == 0 {
+            return Err("창이 아직 없습니다".into());
+        }
+        self.view.reparent(window as *mut _).map_err(|e| format!("페이지를 옮기지 못했습니다: {e}"))
     }
 
     pub fn show(&self, visible: bool) {
         let _ = self.view.set_visible(visible);
     }
 
-    /// Holes for chrome drawn over the page: not cut on macOS yet (menus open beside the page).
-    pub fn set_holes(&mut self, _holes: Vec<[i32; 4]>) {}
+    /// Cuts holes (page coordinates, physical pixels) where the chrome draws over the page.
+    pub fn set_holes(&mut self, holes: Vec<[i32; 4]>) {
+        if holes != self.holes {
+            self.holes = holes;
+            self.apply_mask();
+        }
+    }
+
+    /// Opens the in-page find bar (`find.js`).
+    pub fn open_find(&self) {
+        let _ = self.view.evaluate_script("document.dispatchEvent(new Event('axnox-find'))");
+    }
 
     pub fn set_zoom(&self, percent: u32) {
         let _ = self.view.zoom(percent.clamp(25, 500) as f64 / 100.0);
@@ -284,5 +315,81 @@ mod tests {
         assert_eq!(shortcut_with('T' as u32, true, false, false, false), Some(Shortcut::NewTab));
         assert_eq!(shortcut_with('T' as u32, false, true, false, false), None);
         assert_eq!(shortcut_with(0x09, false, true, true, false), Some(Shortcut::PrevTab));
+    }
+}
+
+/// The page's layer mask (CAShapeLayer + CGPath), the macOS side of the Windows window region.
+mod mask {
+    use objc2::encode::{Encode, Encoding, RefEncode};
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+    use std::ffi::c_void;
+
+    #[repr(transparent)]
+    #[derive(Clone, Copy)]
+    struct CGPathRef(*const c_void);
+    unsafe impl Encode for CGPathRef {
+        const ENCODING: Encoding = Encoding::Pointer(&Encoding::Struct("CGPath", &[]));
+    }
+    unsafe impl RefEncode for CGPathRef {
+        const ENCODING_REF: Encoding = Encoding::Pointer(&Self::ENCODING);
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGPathCreateMutable() -> *mut c_void;
+        fn CGPathAddRect(path: *mut c_void, m: *const c_void, rect: NSRect);
+        fn CGPathAddRoundedRect(path: *mut c_void, m: *const c_void, rect: NSRect, rx: f64, ry: f64);
+        fn CGPathRelease(path: *mut c_void);
+    }
+    #[link(name = "QuartzCore", kind = "framework")]
+    extern "C" {}
+
+    fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
+        NSRect::new(NSPoint::new(x, y), NSSize::new(w.max(0.0), h.max(0.0)))
+    }
+
+    /// `wk` is the WKWebView; sizes are physical px.
+    pub unsafe fn apply(wk: *mut AnyObject, size: (i32, i32), radius: i32, holes: &[[i32; 4]]) {
+        if wk.is_null() {
+            return;
+        }
+        let _: () = msg_send![wk, setWantsLayer: true];
+        let layer: *mut AnyObject = msg_send![wk, layer];
+        if layer.is_null() {
+            return;
+        }
+        let nil: *mut AnyObject = std::ptr::null_mut();
+        if holes.is_empty() && radius <= 0 {
+            let _: () = msg_send![layer, setMask: nil];
+            return;
+        }
+        let window: *mut AnyObject = msg_send![wk, window];
+        let scale: f64 = if window.is_null() { 1.0 } else { msg_send![window, backingScaleFactor] };
+        let s = |v: i32| v as f64 / scale;
+        let (w, h) = (s(size.0), s(size.1));
+        // AppKit layers count y up unless the contents are flipped
+        let flipped: bool = msg_send![layer, contentsAreFlipped];
+        let y_of = |y: f64, hh: f64| if flipped { y } else { h - y - hh };
+
+        let path = CGPathCreateMutable();
+        let r = s(radius).min(w / 2.0).min(h / 2.0);
+        if r > 0.0 {
+            CGPathAddRoundedRect(path, std::ptr::null(), rect(0.0, 0.0, w, h), r, r);
+        } else {
+            CGPathAddRect(path, std::ptr::null(), rect(0.0, 0.0, w, h));
+        }
+        for [x, y, hw, hh] in holes {
+            let (hw, hh) = (s(*hw), s(*hh));
+            CGPathAddRect(path, std::ptr::null(), rect(s(*x), y_of(s(*y), hh), hw, hh));
+        }
+        let shape: *mut AnyObject = msg_send![objc2::class!(CAShapeLayer), layer];
+        let _: () = msg_send![shape, setFrame: rect(0.0, 0.0, w, h)];
+        let _: () = msg_send![shape, setPath: CGPathRef(path)];
+        let rule = NSString::from_str("even-odd");
+        let _: () = msg_send![shape, setFillRule: &*rule];
+        let _: () = msg_send![layer, setMask: shape];
+        CGPathRelease(path);
     }
 }

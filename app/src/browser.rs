@@ -1429,7 +1429,7 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
             "find" => {
                 if let Some(p) = self.active_page() {
                     p.focus();
-                    platform::send_ctrl_key(b'F');
+                    p.open_find();
                 }
             }
             "devtools" => self.active_page().map_or((), Page::devtools),

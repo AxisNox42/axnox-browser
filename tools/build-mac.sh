@@ -17,6 +17,11 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create -output "$app/Contents/MacOS/axnox-browser" \
   target/aarch64-apple-darwin/release/axnox-browser target/x86_64-apple-darwin/release/axnox-browser
 [ -f target/release/THIRD-PARTY-NOTICES.txt ] && cp target/release/THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/" || true
+# ad blocking: the bundled uBlock Origin Lite rulesets as a WebKit content-blocker list
+if [ -f app/extensions/ubol/manifest.json ]; then
+  python3 tools/ubol-to-wk.py app/extensions/ubol "$app/Contents/Resources/adblock/rules.json"
+  cp app/extensions/ubol/LICENSE.txt "$app/Contents/Resources/adblock/" 2>/dev/null || true
+fi
 
 # icon: every iconset size from the 1024 px render
 set_dir="target/mac/icon.iconset"
@@ -43,6 +48,22 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>Web site URL</string>
+      <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
+    </dict>
+  </array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>HTML document</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key><array><string>public.html</string><string>public.xhtml</string></array>
+    </dict>
+  </array>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 </dict>
 </plist>

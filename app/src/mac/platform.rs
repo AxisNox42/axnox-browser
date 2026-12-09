@@ -88,6 +88,7 @@ pub fn open_file(path: &std::path::Path) {
 }
 
 /// Windows opens the page's find bar with a key press; WebKit has none to open this way.
+#[allow(dead_code)]
 pub fn send_ctrl_key(_key: u8) {}
 
 /// Smoke tests on another virtual desktop are Windows-only.

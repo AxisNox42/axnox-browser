@@ -193,6 +193,7 @@ $("dlReset").onclick = () => send({ cmd: "reset_download_dir" });
 $("openPacks").onclick = () => send({ cmd: "open_packs" });
 $("makeDefault").onclick = () => send({ cmd: "default_browser" });
 $("welcome").onclick = () => { location.href = "welcome?from=settings"; };
+$("help").onclick = () => { location.href = "help"; };
 // back from Windows Settings: show whether it worked
 window.addEventListener("focus", () => send({ cmd: "settings_get" }));
 document.addEventListener("visibilitychange", () => { if (!document.hidden) send({ cmd: "settings_get" }); });

@@ -94,6 +94,16 @@
   .state { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-radius: var(--r-m); background: var(--s1); border: 1px solid var(--border); margin-bottom: 14px; }
   .state .dot.ok { background: var(--ok); }
 
+  /* tour: pictures of the real window */
+  .shot { margin: 0; border: 1px solid var(--border); border-radius: var(--r-l); overflow: hidden; background: #0b0c0d; aspect-ratio: 16 / 10; }
+  .shot img { display: block; width: 100%; height: 100%; object-fit: contain; animation: in .22s var(--ease); }
+  .tour-nav { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+  .tour-nav .gap { flex: 1; }
+  .tour-nav a { text-decoration: none; }
+  .tour-dots { display: flex; gap: 6px; }
+  .tour-dots button { width: 8px; height: 8px; border-radius: 4px; background: var(--border-strong); transition: width .2s var(--ease), background .2s; }
+  .tour-dots button.on { width: 22px; background: var(--app); }
+
   /* shortcuts */
   .keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 24px; margin-top: 4px; }
   .keys div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; border-bottom: 1px solid var(--border); }
@@ -150,7 +160,8 @@
     <li data-i="1"><span class="n">2</span><span class="lb">검색 엔진</span></li>
     <li data-i="2"><span class="n">3</span><span class="lb">메모리</span></li>
     <li data-i="3"><span class="n">4</span><span class="lb">기본 브라우저</span></li>
-    <li data-i="4"><span class="n">5</span><span class="lb">단축키</span></li>
+    <li data-i="4"><span class="n">5</span><span class="lb">둘러보기</span></li>
+    <li data-i="5"><span class="n">6</span><span class="lb">단축키</span></li>
   </ol>
 
   <main>
@@ -203,6 +214,20 @@
     </section>
 
     <section class="step" data-i="4">
+      <div class="kicker">둘러보기</div>
+      <h1 id="tourTitle"></h1>
+      <p class="lead" id="tourText"></p>
+      <figure class="shot"><img id="tourImg" alt=""></figure>
+      <div class="tour-nav">
+        <button class="btn ghost sm" id="tourPrev" aria-label="이전 그림">‹</button>
+        <div class="tour-dots" id="tourDots"></div>
+        <button class="btn ghost sm" id="tourNext" aria-label="다음 그림">›</button>
+        <span class="gap"></span>
+        <a class="btn sm" href="help">사용 방법 전체 보기</a>
+      </div>
+    </section>
+
+    <section class="step" data-i="5">
       <div class="kicker">준비됐습니다</div>
       <h1>이것만 알면 됩니다</h1>
       <p class="lead">주소와 검색은 창 가운데 뜨는 검색바에서 합니다. 탭을 페이지 가장자리로 끌면 화면이 나뉩니다.</p>
@@ -216,9 +241,10 @@
         <div><span>다운로드</span><kbd>Ctrl+J</kbd></div>
         <div><span>설정</span><kbd>Ctrl+,</kbd></div>
         <div><span>전체 화면</span><kbd>F11</kbd></div>
+        <div><span>사용 방법</span><kbd>F1</kbd></div>
         <div><span>메뉴·창 닫기</span><kbd>Esc</kbd></div>
       </div>
-      <p class="note">모양을 더 바꾸고 싶으면 설정 › UI 팩 폴더에 <code>layout.json</code>·<code>theme.json</code>을 넣으세요. 이 화면은 설정 › 시작 › 처음 설정에서 다시 볼 수 있습니다.</p>
+      <p class="note">모양을 더 바꾸고 싶으면 설정 › UI 팩 폴더에 <code>layout.json</code>·<code>theme.json</code>을 넣으세요. 이 화면은 설정 › 시작 › 처음 설정에서, 그림이 있는 사용 방법은 메뉴(⋯) › 사용 방법이나 <kbd>F1</kbd>로 다시 볼 수 있습니다.</p>
     </section>
   </main>
 </div></div>

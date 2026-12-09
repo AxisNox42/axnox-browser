@@ -80,6 +80,8 @@ pub enum Shortcut {
     Pip,
     /// F11: the whole window, bars hidden
     Fullscreen,
+    /// F1: 사용 방법 (axnox://help)
+    Help,
 }
 
 #[derive(Debug, Clone)]

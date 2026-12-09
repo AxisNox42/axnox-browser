@@ -92,6 +92,7 @@ fn shortcut_with(vk: u32, cmd: bool, ctrl: bool, shift: bool, alt: bool) -> Opti
         (true, false, false, 0x39) => Shortcut::LastTab,
         (false, false, false, 0x75) => Shortcut::FocusAddress, // F6
         (false, false, false, 0x7A) => Shortcut::Fullscreen,   // F11
+        (false, false, false, 0x70) => Shortcut::Help,         // F1
         (true, false, false, 0xBC) => Shortcut::Settings,      // Cmd+,
         (true, false, true, _) if key == 'C' => Shortcut::Compact,
         (true, false, false, _) if key == 'J' => Shortcut::Downloads,

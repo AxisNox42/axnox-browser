@@ -12,7 +12,7 @@
   const isShortcut = (e) => {
     const k = e.keyCode, m = e.metaKey, c = e.ctrlKey, s = e.shiftKey, a = e.altKey;
     if (k === 9 && c && !m && !a) return true; // Ctrl+(Shift+)Tab
-    if (k === 117 || k === 122) return !m && !c && !a && !s; // F6, F11
+    if (k === 112 || k === 117 || k === 122) return !m && !c && !a && !s; // F1, F6, F11
     if (!m || c) return false;
     if (!a && !s) return [84, 87, 76, 74, 188].includes(k) || (k >= 49 && k <= 57); // T W L J , 1-9
     if (!a && s) return k === 84; // Shift+T

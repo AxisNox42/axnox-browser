@@ -309,6 +309,7 @@ fn chrome_key(k: &slint::winit_030::winit::keyboard::PhysicalKey) -> Option<u32>
         K::Tab => 0x09,
         K::F6 => 0x75,
         K::F11 => 0x7A,
+        K::F1 => 0x70,
         K::Comma => 0xBC,
         K::Backslash => 0xDC,
         K::Minus => 0xBD,

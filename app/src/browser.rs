@@ -1434,6 +1434,7 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
             }
             "devtools" => self.active_page().map_or((), Page::devtools),
             "settings" => self.open_settings(),
+            "help" => self.open_internal(crate::pages::HELP),
 "compact" => self.toggle_compact(),
             "fullscreen" => self.toggle_fullscreen(),
             "downloads" => self.show_downloads(true),
@@ -1459,11 +1460,16 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
     }
 
     fn open_settings(&mut self) {
-        let existing = self.tabs.list().iter().find(|t| t.url == "axnox://settings").map(|t| t.id);
+        self.open_internal("axnox://settings");
+    }
+
+    /// An internal page: the tab that already shows it, or a new one.
+    fn open_internal(&mut self, url: &str) {
+        let existing = self.tabs.list().iter().find(|t| t.url == url).map(|t| t.id);
         match existing {
             Some(id) => self.activate(id),
             None => {
-                self.open_tab("axnox://settings", true, true);
+                self.open_tab(url, true, true);
             }
         }
     }
@@ -1500,6 +1506,7 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
                 }
             }
             Shortcut::Settings => self.open_settings(),
+            Shortcut::Help => self.open_internal(crate::pages::HELP),
             Shortcut::Compact => self.toggle_compact(),
             Shortcut::Fullscreen => self.toggle_fullscreen(),
             Shortcut::Downloads => self.show_downloads(true),

@@ -12,7 +12,27 @@ const PRESETS = [
   ["균형", "자주 오가는 탭이 많을 때", 10, 120],
   ["느긋하게", "메모리가 넉넉하고 탭을 오래 띄워 둘 때", 30, 480],
 ];
-const STEPS = 5;
+const STEPS = 6;
+// step 5: pictures of the real window (same files as axnox://help)
+const TOUR = [
+  ["guide/tour-1.webp", "탭은 왼쪽 막대에", "탭 제목이 잘리지 않게 옆에 세로로 놓입니다. 위쪽 Space에는 늘 남겨 둘 탭, 아래에는 잠깐 보는 탭이 모입니다."],
+  ["guide/tour-2.webp", "검색은 가운데 검색바에서", "Ctrl+T나 + 새 탭을 누르면 창 가운데 검색바가 열립니다. 주소나 검색어를 적고 Enter."],
+  ["guide/tour-3.webp", "자주 가는 곳은 Space로", "탭을 구분선 위 Space로 끌어 놓으면 다음에 켜도 그 자리에 있습니다. 처음 누를 때까지 불러오지 않아 가볍습니다."],
+  ["guide/tour-4.webp", "두 페이지를 나란히", "탭을 페이지 가장자리로 끌거나, 탭을 오른쪽 클릭 › 오른쪽에 나란히. 가운데 경계선을 끌면 비율이 바뀝니다."],
+  ["guide/tour-5.webp", "컴팩트 모드로 넓게", "Ctrl+Alt+C로 막대를 숨깁니다. 창 왼쪽 끝에 마우스를 대면 탭 패널이 나옵니다."],
+];
+let tourAt = 0;
+function showTour(i) {
+  tourAt = (i + TOUR.length) % TOUR.length;
+  const [img, title, text] = TOUR[tourAt];
+  const el = document.getElementById("tourImg");
+  el.src = img;
+  el.alt = title;
+  el.style.animation = "none"; void el.offsetWidth; el.style.animation = "";
+  document.getElementById("tourTitle").textContent = title;
+  document.getElementById("tourText").textContent = text;
+  for (const [n, d] of [...document.getElementById("tourDots").children].entries()) d.classList.toggle("on", n === tourAt);
+}
 const fromSettings = new URLSearchParams(location.search).get("from") === "settings";
 const $ = (id) => document.getElementById(id);
 // window.ipc is missing only in a plain-browser preview
@@ -154,6 +174,15 @@ for (const li of document.querySelectorAll("#steps li")) li.onclick = () => go(+
 $("prev").onclick = () => go(step - 1);
 $("next").onclick = () => (step === STEPS - 1 ? finish() : go(step + 1));
 $("skip").onclick = finish;
+for (const [n] of TOUR.entries()) {
+  const d = document.createElement("button");
+  d.setAttribute("aria-label", `${n + 1}번째 그림`);
+  d.onclick = () => showTour(n);
+  $("tourDots").append(d);
+}
+$("tourPrev").onclick = () => showTour(tourAt - 1);
+$("tourNext").onclick = () => showTour(tourAt + 1);
+showTour(0);
 $("skip").textContent = fromSettings ? "설정으로 돌아가기" : "건너뛰기";
 $("makeDefault").onclick = () => send({ cmd: "default_browser" });
 // back from Windows Settings: show whether it worked

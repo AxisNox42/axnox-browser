@@ -542,7 +542,7 @@ export component MainWindow inherits Window {
 
     // Main menu
     property <length> menu-w: 240px;
-    property <length> menu-h: 12 * 30px + 3 * 9px + 8px;
+    property <length> menu-h: 13 * 30px + 3 * 9px + 8px;
     // menus stay inside the window (a short window would cut off their last rows)
     property <length> menu-top: max(4px, min(Overlay.menu-y, root.height - menu-h - 4px));
     property <length> menu-left: max(4px, Overlay.menu-x - menu-w);
@@ -572,6 +572,7 @@ export component MainWindow inherits Window {
             MenuRow { label: Bridge.tabs-top ? "탭을 옆으로 (사이드바)" : "탭을 위로"; clicked => { Overlay.menu-open = false; Bridge.menu("tabside"); } }
             MenuRow { label: "전체 화면"; keys: "F11"; clicked => { Overlay.menu-open = false; Bridge.menu("fullscreen"); } }
             Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.border; } }
+            MenuRow { label: "사용 방법"; keys: "F1"; clicked => { Overlay.menu-open = false; Bridge.menu("help"); } }
             MenuRow { label: "설정"; clicked => { Overlay.menu-open = false; Bridge.menu("settings"); } }
             MenuRow { label: "UI 팩 폴더 열기"; clicked => { Overlay.menu-open = false; Bridge.menu("packdir"); } }
             MenuRow { label: "AxNox Browser 정보"; clicked => { Overlay.menu-open = false; Overlay.about-open = true; } }

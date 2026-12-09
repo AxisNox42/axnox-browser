@@ -81,6 +81,7 @@ pub fn shortcut(vk: u32) -> Option<Shortcut> {
         (false, false, true, _) if key == 'D' => Shortcut::FocusAddress,
         (false, false, false, 0x75) => Shortcut::FocusAddress, // F6
         (false, false, false, 0x7A) => Shortcut::Fullscreen,   // F11
+        (false, false, false, 0x70) => Shortcut::Help,         // F1
         (true, false, false, 0xBC) => Shortcut::Settings,      // Ctrl+,
         (true, false, true, _) if key == 'C' => Shortcut::Compact,
         (true, false, false, _) if key == 'J' => Shortcut::Downloads,

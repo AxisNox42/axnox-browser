@@ -288,16 +288,16 @@ export component TabStrip inherits Rectangle {
     function reveal() {
         if act-row < 0 { return; }
         if vertical {
-            if root.row-y(act-row) < -fl.viewport-y {
-                fl.viewport-y = -root.row-y(act-row);
-            } else if root.row-y(act-row) + th > -fl.viewport-y + root.height {
-                fl.viewport-y = min(0px, root.height - root.row-y(act-row) - th);
+            if root.row-y(act-row) < -fl.content-y {
+                fl.content-y = -root.row-y(act-row);
+            } else if root.row-y(act-row) + th > -fl.content-y + root.height {
+                fl.content-y = min(0px, root.height - root.row-y(act-row) - th);
             }
         } else {
-            if act-row * tw < -fl.viewport-x {
-                fl.viewport-x = -act-row * tw;
-            } else if (act-row + 1) * tw > -fl.viewport-x + fl.width {
-                fl.viewport-x = min(0px, fl.width - (act-row + 1) * tw);
+            if act-row * tw < -fl.content-x {
+                fl.content-x = -act-row * tw;
+            } else if (act-row + 1) * tw > -fl.content-x + fl.width {
+                fl.content-x = min(0px, fl.width - (act-row + 1) * tw);
             }
         }
     }
@@ -408,7 +408,7 @@ export component TabStrip inherits Rectangle {
     }
     // after the last tab, or held at the right edge while the tabs scroll
     if plus && !vertical: IconButton {
-        x: min(n * tw + fl.viewport-x, root.width - plus-w) + 2px;
+        x: min(n * tw + fl.content-x, root.width - plus-w) + 2px;
         y: (parent.height - self.height) / 2;
         icon: Icons.plus;
         clicked => { Bridge.new-tab(); }

@@ -192,6 +192,14 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
+            // menus are placed from where they were opened: a resize leaves them stranded
+            if matches!(ev, WindowEvent::Resized(_)) {
+                if let Some(ui) = w.upgrade() {
+                    let ov = ui.global::<Overlay>();
+                    ov.set_menu_open(false);
+                    ov.set_tab_menu_id(-1);
+                }
+            }
             if matches!(ev, WindowEvent::Resized(_) | WindowEvent::Occluded(_)) {
                 if let Some(h) = w.upgrade().and_then(|ui| platform::main_hwnd(ui.window())) {
                     push(Ev::Minimized(platform::is_minimized(h)));

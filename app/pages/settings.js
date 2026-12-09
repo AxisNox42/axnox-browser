@@ -144,12 +144,18 @@ window.axnoxCleared = (ok) => {
 };
 // section list: mark the section in view
 const tocLinks = [...document.querySelectorAll("#toc a")];
-const spy = new IntersectionObserver((es) => {
-  for (const e of es) {
-    if (e.isIntersecting) for (const a of tocLinks) a.classList.toggle("on", a.getAttribute("href") === "#" + e.target.id);
-  }
-}, { rootMargin: "0px 0px -70% 0px" });
-document.querySelectorAll("main section[id]").forEach((s) => spy.observe(s));
+const tocSections = [...document.querySelectorAll("main section[id]")];
+function markToc() {
+  // the last section whose heading has reached the top of the window; at the very
+  // bottom the last one, so short final sections can be marked too
+  let cur = tocSections[0];
+  for (const s of tocSections) if (s.getBoundingClientRect().top <= 100) cur = s;
+  if (innerHeight + scrollY >= document.documentElement.scrollHeight - 2) cur = tocSections.at(-1);
+  for (const a of tocLinks) a.classList.toggle("on", a.getAttribute("href") === "#" + cur.id);
+}
+addEventListener("scroll", markToc, { passive: true });
+addEventListener("resize", markToc);
+markToc();
 $("splitMode").onchange = (e) => {
   current.split_mode = e.target.value;
   save();

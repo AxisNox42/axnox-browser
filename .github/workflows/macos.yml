@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     tags: ["browser-v*"]
+    branches: [macos]
 
 jobs:
   build:

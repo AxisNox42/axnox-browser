@@ -1,19 +1,27 @@
 #![windows_subsystem = "windows"]
-//! AxNox Browser: Slint chrome + WebView2 pages.
+//! AxNox Browser: Slint chrome + system web view pages (WebView2 on Windows, WKWebView on macOS).
+#[cfg_attr(target_os = "macos", path = "mac/adblock.rs")]
 mod adblock;
 mod browser;
 mod chrome;
+#[cfg_attr(target_os = "macos", path = "mac/default_browser.rs")]
 mod default_browser;
+#[cfg_attr(target_os = "macos", path = "mac/dropguide.rs")]
 mod dropguide;
+#[cfg_attr(target_os = "macos", path = "mac/eco.rs")]
 mod eco;
+#[cfg_attr(target_os = "macos", path = "mac/float.rs")]
 mod float;
 mod events;
 mod log;
+#[cfg_attr(target_os = "macos", path = "mac/lean.rs")]
 mod lean;
 mod pages;
 mod panes;
+#[cfg_attr(target_os = "macos", path = "mac/platform.rs")]
 mod platform;
 mod settings_ipc;
+#[cfg_attr(target_os = "macos", path = "mac/single.rs")]
 mod single;
 mod webview;
 
@@ -84,6 +92,9 @@ fn main() -> Result<(), slint::PlatformError> {
             // Slint's min-width/height alone does not stop the window from being resized
             // smaller; winit's minimum does (WM_GETMINMAXINFO)
             let a = a.with_min_inner_size(slint::winit_030::winit::dpi::LogicalSize::new(480.0, 440.0));
+            // macOS: dark title bar to go with the dark chrome
+            #[cfg(target_os = "macos")]
+            let a = a.with_theme(Some(slint::winit_030::winit::window::Theme::Dark));
             // test runs: start off screen and inactive; moved to the test desktop when ready
             if test_desktop {
                 a.with_position(slint::winit_030::winit::dpi::PhysicalPosition::new(-32000, -32000)).with_active(false)
@@ -163,6 +174,11 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.window().on_winit_window_event(move |_, ev| {
             if matches!(ev, WindowEvent::Focused(false)) {
                 push(Ev::ChromeBlur);
+            }
+            #[cfg(target_os = "macos")]
+            if let WindowEvent::ModifiersChanged(m) = ev {
+                let s = m.state();
+                webview::set_mods(s.super_key(), s.control_key(), s.shift_key(), s.alt_key());
             }
             if matches!(ev, WindowEvent::Moved(_)) {
                 push(Ev::MainMoved);

@@ -4,7 +4,11 @@ use std::borrow::Cow;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 
 pub const SCHEME: &str = "axnox";
+#[cfg(not(target_os = "macos"))]
 pub const ORIGIN: &str = "https://axnox.localhost/";
+/// WebKit loads the custom scheme itself.
+#[cfg(target_os = "macos")]
+pub const ORIGIN: &str = "axnox://localhost/";
 pub const NEWTAB: &str = "axnox://newtab";
 /// First-run setup, opened once after install (and from Settings > 시작).
 pub const WELCOME: &str = "axnox://welcome";

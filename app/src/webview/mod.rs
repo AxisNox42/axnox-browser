@@ -8,3 +8,14 @@ pub mod profile;
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
+#[cfg(target_os = "macos")]
+#[path = "../mac/downloads.rs"]
+pub mod downloads;
+#[cfg(target_os = "macos")]
+#[path = "../mac/profile.rs"]
+pub mod profile;
+#[cfg(target_os = "macos")]
+#[path = "../mac/webview.rs"]
+mod mac;
+#[cfg(target_os = "macos")]
+pub use mac::*;

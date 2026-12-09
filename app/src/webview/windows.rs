@@ -228,6 +228,11 @@ impl Page {
         let _ = self.view.zoom(percent.clamp(25, 500) as f64 / 100.0);
     }
 
+    /// Back / forward state on demand (WebView2 reports it with an event instead).
+    pub fn history(&self) -> Option<(bool, bool)> {
+        None
+    }
+
     pub fn webview(&self) -> ICoreWebView2 {
         self.view.webview()
     }

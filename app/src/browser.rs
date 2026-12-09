@@ -977,13 +977,9 @@ impl Browser {
     /// The page area's top-left on screen (physical px) and the main window's scale.
     fn page_origin(&self) -> Option<(i32, i32, f32)> {
         let ui = self.ui()?;
-        let h = platform::main_hwnd(ui.window())?;
+        let (ox, oy) = platform::client_origin(ui.window())?;
         let (x, y, _, _, s) = self.content_px()?;
-        let mut p = windows::Win32::Foundation::POINT { x, y };
-        unsafe {
-            let _ = windows::Win32::Graphics::Gdi::ClientToScreen(h, &mut p);
-        }
-        Some((p.x, p.y, s))
+        Some((ox + x, oy + y, s))
     }
 
     /// Puts tab `id` in a window of its own. `rect`: page-area logical px (picture-in-picture:
@@ -1590,6 +1586,13 @@ window.__axnoxPip.on();", crate::webview::PIP_JS));
                     self.refresh_eco();
                 }
             }
+            PageEv::CheckHistory => {
+                if let Some((back, forward)) = self.pages.get(&id).and_then(Page::history) {
+                    let m = self.meta.entry(id).or_default();
+                    m.back = back;
+                    m.forward = forward;
+                }
+            }
             PageEv::History { back, forward } => {
                 let m = self.meta.entry(id).or_default();
                 m.back = back;
@@ -1741,7 +1744,7 @@ impl Browser {
         self.settings.download_dir.clone().or_else(dl::system_folder)
     }
 
-    pub fn owner(&self) -> Option<windows::Win32::Foundation::HWND> {
+    pub fn owner(&self) -> Option<platform::Hwnd> {
         self.ui().and_then(|ui| platform::main_hwnd(ui.window()))
     }
 

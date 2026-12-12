@@ -355,6 +355,11 @@ wrap_focus_handler! {
     }
 
     impl FocusHandler {
+        // a test run on another desktop: the engine must never take the focus itself (it would
+        // activate the window and Windows would switch the user's screen to that desktop)
+        fn on_set_focus(&self, _browser: Option<&mut Browser>, _source: FocusSource) -> ::std::os::raw::c_int {
+            crate::platform::test_desktop().is_some() as _
+        }
         fn on_got_focus(&self, _browser: Option<&mut Browser>) {
             send(&self.tab, PageEv::Focused);
         }

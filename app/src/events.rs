@@ -77,6 +77,10 @@ pub enum Ev {
     /// Another start of the browser (a link clicked in another app) handed these over;
     /// empty: just show the window.
     Remote(Vec<String>),
+    /// The downloadable engine's state, from its worker thread.
+    Engine(lepton::engine_pkg::State),
+    /// The engine banner / settings card.
+    EngineCmd(crate::browser::engine::EngineCmd),
 }
 
 /// A tab being dragged over the window.
@@ -276,6 +280,7 @@ impl Ev {
         Some(match self {
             Ev::Hole(..) | Ev::ContentChanged | Ev::Typing(_) | Ev::Tick | Ev::Flush | Ev::TabDrag(_) | Ev::MainMoved => return None,
             Ev::Dl(DlEv::Progress { .. }) | Ev::Divider(..) => return None,
+            Ev::Engine(lepton::engine_pkg::State::Downloading { .. }) => return None,
             Ev::Command(_, new) => format!("Command(new tab: {new})"),
             Ev::FindText(t) => format!("FindText({} chars)", t.chars().count()),
             Ev::Remote(urls) => format!("Remote({})", urls.len()),

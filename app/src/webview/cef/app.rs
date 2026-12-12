@@ -208,6 +208,15 @@ wrap_app! {
     }
 }
 
+/// The downloaded engine's folder (unset when the engine sits next to the exe).
+static ENGINE_DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+/// The switch engine processes get it with.
+pub const ENGINE_DIR_SWITCH: &str = "lepton-engine-dir";
+
+pub fn set_engine_dir(dir: std::path::PathBuf) {
+    let _ = ENGINE_DIR.set(dir);
+}
+
 wrap_browser_process_handler! {
     struct LeptonBrowserProcess;
 
@@ -219,6 +228,14 @@ wrap_browser_process_handler! {
 
         fn default_client(&self) -> Option<Client> {
             Some(Stray::new())
+        }
+
+        // the sandbox gives engine processes almost no environment, so they couldn't find a
+        // downloaded engine themselves: tell them where it is (read in dll.rs)
+        fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
+            if let (Some(cl), Some(dir)) = (command_line, ENGINE_DIR.get()) {
+                cl.append_switch_with_value(Some(&CefString::from(ENGINE_DIR_SWITCH)), Some(&CefString::from(dir.to_string_lossy().as_ref())));
+            }
         }
     }
 }

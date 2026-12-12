@@ -1,5 +1,5 @@
 import { Theme, Icons, Metrics } from "theme.slint";
-import { Bridge, Overlay, TabData, BarData, DragData, PartKind, TabLook, BarKind, BarEdge, DlCmd } from "bridge.slint";
+import { Bridge, Overlay, TabData, BarData, DragData, PartKind, TabLook, BarKind, BarEdge, DlCmd, EngineBarData } from "bridge.slint";
 
 export component IconButton inherits Rectangle {
     in property <string> icon;
@@ -907,4 +907,66 @@ export component WindowGrips {
     TouchArea { x: c; y: win-h - g; width: win-w - 2 * c; height: g; mouse-cursor: ns-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { Bridge.win-resize(6); } } }
     TouchArea { x: 0; y: win-h - c; width: c; height: c; mouse-cursor: nesw-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { Bridge.win-resize(7); } } }
     TouchArea { x: win-w - c; y: win-h - c; width: c; height: c; mouse-cursor: nwse-resize; pointer-event(e) => { if e.kind == PointerEventKind.down { Bridge.win-resize(8); } } }
+}
+
+// The downloadable engine's progress and its one action (restart / try again), under the notice bar.
+export component EngineBanner inherits Rectangle {
+    in property <EngineBarData> data;
+    height: Metrics.notice-h;
+    background: Theme.s2;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 8px;
+        Path {
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: Icons.download;
+            stroke: Theme.text2;
+            stroke-width: Metrics.stroke;
+            stroke-line-cap: round;
+            fill: transparent;
+        }
+        Text {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+            text: data.text;
+            color: Theme.text2;
+            font-size: Theme.small;
+        }
+        if data.action != "": Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 24px;
+            width: label.preferred-width + 20px;
+            border-radius: Metrics.r-small;
+            background: act.pressed ? Theme.text2 : act.has-hover ? Theme.text : Theme.brand;
+            label := Text {
+                text: data.action;
+                color: Theme.on-brand;
+                font-size: Theme.small;
+                font-weight: 600;
+            }
+            act := TouchArea {
+                clicked => { Bridge.engine-action(); }
+            }
+        }
+        IconButton {
+            box: 26px;
+            y: (parent.height - self.height) / 2;
+            icon: Icons.close;
+            clicked => { Bridge.engine-hide(); }
+        }
+    }
+    // progress along the bottom edge; 101 = busy (a full, dimmer line)
+    if data.percent >= 0: Rectangle {
+        x: 0;
+        y: parent.height - 2px;
+        height: 2px;
+        width: parent.width * min(data.percent, 100) / 100;
+        background: data.percent > 100 ? Theme.text3 : Theme.text;
+    }
 }

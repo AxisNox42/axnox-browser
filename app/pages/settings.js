@@ -63,7 +63,28 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("engine"
 // window.ipc is missing only in a plain-browser preview
 const send = (msg) => window.ipc?.postMessage(JSON.stringify(msg));
 
+// the web engine card: the browser pushes this again whenever the engine's state changes
+window.axnoxEngine = (e) => {
+  if (!e) return;
+  $("weName").textContent = e.running;
+  $("weVer").textContent = e.version;
+  $("weState").textContent = e.label;
+  const bar = $("weBar");
+  bar.hidden = !e.fallback || e.action !== "" || e.label.includes("실패");
+  bar.classList.toggle("busy", e.percent == null);
+  bar.querySelector("i").style.width = e.percent == null ? "" : `${e.percent}%`;
+  const act = $("weAct");
+  act.hidden = e.action === "";
+  act.textContent = e.action === "restart" ? "다시 시작하고 바꾸기" : "다시 받기";
+  act.dataset.do = e.action;
+  $("weSize").textContent = e.folderBytes > 0 ? `${(e.folderBytes / 1e6).toFixed(0)}MB`
+    : e.fallback ? "아직 받지 않음" : "앱 폴더에 함께 들어 있음";
+};
+$("weAct").onclick = (ev) => send({ cmd: "engine", do: ev.currentTarget.dataset.do });
+$("weFolder").onclick = () => send({ cmd: "engine", do: "folder" });
+
 window.axnoxSettings = (data) => {
+  window.axnoxEngine(data.engine);
   current = data.settings;
   const s = current;
   const known = ENGINES[s.search.name] === s.search.template;

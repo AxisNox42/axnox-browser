@@ -9,7 +9,7 @@ mod app;
 mod client;
 mod scheme;
 
-pub use app::{finish, preload_extensions, preload_tracking, set_sandbox, subprocess, third_party_blocked};
+pub use app::{finish, preload_extensions, preload_tracking, set_engine_dir, set_sandbox, subprocess, third_party_blocked, ENGINE_DIR_SWITCH};
 pub(crate) use app::loaded_extensions;
 pub(crate) use client::devtools_call;
 use crate::events::{push, Ev, PageEv};
@@ -284,11 +284,17 @@ impl Page {
         }
     }
     pub fn focus(&self) {
+        if crate::platform::test_desktop().is_some() {
+            return; // focusing activates the window: a test run must not switch the user's desktop
+        }
         if let Some(h) = self.host() {
             h.set_focus(1);
         }
     }
     pub fn focus_parent(&self) {
+        if crate::platform::test_desktop().is_some() {
+            return;
+        }
         if let Some(h) = self.host() {
             h.set_focus(0);
         }

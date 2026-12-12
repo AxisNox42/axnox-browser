@@ -308,9 +308,15 @@ impl Page {
         self.view.open_devtools();
     }
     pub fn focus(&self) {
+        if crate::platform::test_desktop().is_some() {
+            return; // focusing activates the window: a test run must not switch the user's desktop
+        }
         let _ = self.view.focus();
     }
     pub fn focus_parent(&self) {
+        if crate::platform::test_desktop().is_some() {
+            return;
+        }
         let _ = self.view.focus_parent();
     }
     pub fn eval(&self, js: &str) {

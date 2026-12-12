@@ -65,6 +65,17 @@ pub fn handle(b: &mut Browser, from: TabId, body: &str) {
             reply(b, from);
         }
         Some(cmd) if cmd.starts_with("ext_") => b.ext_ipc(cmd, &msg),
+        // the engine card's buttons
+        Some("engine") => {
+            use crate::browser::engine::EngineCmd;
+            let cmd = match msg.get("do").and_then(Value::as_str) {
+                Some("retry") => EngineCmd::Retry,
+                Some("restart") => EngineCmd::Restart,
+                Some("folder") => EngineCmd::OpenFolder,
+                _ => return,
+            };
+            crate::events::push(crate::events::Ev::EngineCmd(cmd));
+        }
         Some("open_download_dir") => crate::platform::open_folder(b.download_dir().map(std::path::PathBuf::from)),
         _ => {}
     }
@@ -98,6 +109,7 @@ fn reply(b: &Browser, to: TabId) {
         "engineIcons": engine_icons(b),
         "isDefault": crate::default_browser::is_default(),
         "appIcons": crate::app_icon::data_urls(),
+        "engine": b.engine_json(),
     });
     if let Some(p) = b.page(to) {
         p.eval(&format!("window.axnoxSettings && window.axnoxSettings({data})"));

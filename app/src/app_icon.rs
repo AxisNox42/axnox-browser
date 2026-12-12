@@ -58,7 +58,7 @@ pub fn apply_to_shell(index: usize) {
         return;
     }
     std::thread::spawn(move || {
-        let Ok(exe) = std::env::current_exe() else { return };
+        let Some(exe) = crate::platform::launcher_exe() else { return };
         let n = shell::update_shortcuts(&exe, index as i32);
         crate::default_browser::set_icon(index);
         shell::set_uninstall_icon(&exe, index);

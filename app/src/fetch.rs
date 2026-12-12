@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[cfg(windows)]
-fn curl() -> Command {
+pub(crate) fn curl() -> Command {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     // the one in System32, not whatever is first in PATH
@@ -14,7 +14,7 @@ fn curl() -> Command {
 }
 
 #[cfg(not(windows))]
-fn curl() -> Command {
+pub(crate) fn curl() -> Command {
     Command::new(PathBuf::from("/usr/bin/curl"))
 }
 

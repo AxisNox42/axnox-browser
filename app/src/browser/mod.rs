@@ -27,6 +27,7 @@ use std::time::Instant;
 
 mod commands;
 mod downloads;
+pub mod engine;
 pub mod extensions;
 mod find;
 mod floats;
@@ -55,6 +56,8 @@ pub struct Options {
     /// The UI pack's `layout.json`, when it has one (wins over the built-in presets).
     pub pack_layout: Option<Layout>,
     pub theme: Theme,
+    /// `--data-dir` as given (a restart into the downloaded engine passes it on).
+    pub data_dir: Option<PathBuf>,
 }
 
 /// The layout the window shows for these settings.
@@ -147,6 +150,10 @@ pub struct Browser {
     find_fresh: bool,
     /// The match shown last (the engine says 0 after marking the matches again).
     find_at: i32,
+    /// The downloadable engine (banner, settings card).
+    eng_ui: engine::EngineUi,
+    engine_dirty: bool,
+    data_dir: Option<PathBuf>,
 }
 
 impl Browser {
@@ -210,6 +217,9 @@ impl Browser {
             ext,
             saved_session: RefCell::default(),
             page_menu: None,
+            eng_ui: engine::EngineUi::new(engine::Running::now()),
+            engine_dirty: true,
+            data_dir: o.data_dir.clone(),
         };
         b.refresh_downloads();
         b.ext_bar();
@@ -274,7 +284,12 @@ impl Browser {
             crate::log::line(&l);
         }
         match ev {
-            Ev::Flush => self.flush(),
+            Ev::Flush => {
+                self.flush();
+                self.engine_flush();
+            }
+            Ev::Engine(s) => self.engine_event(s),
+            Ev::EngineCmd(c) => self.engine_cmd(c),
             Ev::Back => self.active_page().map_or((), Page::back),
             Ev::Forward => self.active_page().map_or((), Page::forward),
             Ev::Reload => self.active_page().map_or((), Page::reload),

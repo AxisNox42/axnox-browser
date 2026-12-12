@@ -16,9 +16,57 @@ pub extern "system" fn RunWinMain(
     sandbox_info: *mut std::ffi::c_void,
     _version_info: *mut std::ffi::c_void,
 ) -> i32 {
+    // the engine is downloaded later (libcef.dll is delay-loaded): until it's there, Lepton runs
+    // on WebView2 (`lepton-webview.exe`, the other build in the install folder) instead
+    match engine_dir() {
+        Some(Some(dir)) => {
+            set_dll_dir(&dir);
+            webview::set_engine_dir(dir);
+        }
+        Some(None) => {} // a development bundle: the engine is next to the exe
+        None => return run_fallback(),
+    }
     webview::set_sandbox(sandbox_info);
     match main() {
         Ok(()) => 0,
+        Err(_) => 1,
+    }
+}
+
+/// Where the engine is: `Some(Some(dir))` the downloaded one, `Some(None)` next to the exe,
+/// `None` not there yet.
+#[cfg(all(windows, feature = "cef"))]
+fn engine_dir() -> Option<Option<std::path::PathBuf>> {
+    // an engine process (renderer, GPU, …): the browser process passed the folder on (the
+    // sandbox leaves it no environment to find it by)
+    let switch = format!("--{}=", webview::ENGINE_DIR_SWITCH);
+    if let Some(dir) = std::env::args().find_map(|a| a.strip_prefix(&switch).map(std::path::PathBuf::from)) {
+        return Some(Some(dir));
+    }
+    let exe = std::env::current_exe().ok()?;
+    if exe.parent().is_some_and(|d| d.join("libcef.dll").is_file()) {
+        return Some(None);
+    }
+    let m = lepton::engine_pkg::builtin();
+    let root = lepton::engine_pkg::root();
+    lepton::engine_pkg::is_ready(&root, &m.version).then(|| Some(lepton::engine_pkg::dir(&root, &m.version)))
+}
+
+#[cfg(all(windows, feature = "cef"))]
+fn set_dll_dir(dir: &std::path::Path) {
+    use std::os::windows::ffi::OsStrExt;
+    let w: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    unsafe {
+        let _ = windows::Win32::System::LibraryLoader::SetDllDirectoryW(windows::core::PCWSTR(w.as_ptr()));
+    }
+}
+
+/// Starts `lepton-webview.exe` with our arguments and ends (it fetches the engine meanwhile).
+#[cfg(all(windows, feature = "cef"))]
+fn run_fallback() -> i32 {
+    let Some(alt) = std::env::current_exe().ok().map(|e| e.with_file_name("lepton-webview.exe")) else { return 1 };
+    match std::process::Command::new(alt).args(std::env::args_os().skip(1)).spawn() {
+        Ok(_) => 0,
         Err(_) => 1,
     }
 }

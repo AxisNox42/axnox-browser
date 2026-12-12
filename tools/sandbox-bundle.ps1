@@ -1,16 +1,25 @@
-﻿# Lepton with the CEF engine, sandboxed: CEF's bootstrap.exe becomes lepton.exe (with Lepton's
+# Lepton with the CEF engine, sandboxed: CEF's bootstrap.exe becomes lepton.exe (with Lepton's
 # icons and version info, so Task Manager and Explorer show Lepton) and loads lepton.dll, the app
 # built as a DLL (app/src/dll.rs). Every engine process is that same lepton.exe.
-#   tools/sandbox-bundle.ps1 -Cef <cef_windows_x86_64 folder> -Target <cargo target\release> -Out <folder>
+#   tools/sandbox-bundle.ps1 -Cef <cef_windows_x86_64 folder> -Target <cargo target\release> -Out <folder> [-WithEngine]
 # Build first: cargo build -p lepton-app --features cef --release
-param([Parameter(Mandatory)][string]$Cef, [Parameter(Mandatory)][string]$Target, [Parameter(Mandatory)][string]$Out)
+# Without -WithEngine (the installer's set, tools/build.ps1): lepton.exe, lepton.dll and chrome_elf.dll
+# only; the engine (libcef.dll, *.pak, locales\, ...) is downloaded by the app (tools/engine-pack.ps1).
+# -WithEngine also copies the engine files next to them: the all-in-one dev bundle.
+param([Parameter(Mandatory)][string]$Cef, [Parameter(Mandatory)][string]$Target, [Parameter(Mandatory)][string]$Out,
+  [switch]$WithEngine)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
-# engine files (not the SDK: include, cmake, libcef.lib, bootstrapc.exe)
-foreach ($f in Get-ChildItem $Cef -File) {
-  if ($f.Extension -in '.pak', '.dll', '.bin', '.dat' -or $f.Name -eq 'vk_swiftshader_icd.json') { Copy-Item $f.FullName $Out -Force }
+if ($WithEngine) {
+  # engine files (not the SDK: include, cmake, libcef.lib, bootstrapc.exe)
+  foreach ($f in Get-ChildItem $Cef -File) {
+    if ($f.Extension -in '.pak', '.dll', '.bin', '.dat' -or $f.Name -eq 'vk_swiftshader_icd.json') { Copy-Item $f.FullName $Out -Force }
+  }
+  Copy-Item (Join-Path $Cef 'locales') $Out -Recurse -Force
+} else {
+  # bootstrap.exe imports chrome_elf.dll, so it has to sit next to lepton.exe
+  Copy-Item (Join-Path $Cef 'chrome_elf.dll') $Out -Force
 }
-Copy-Item (Join-Path $Cef 'locales') $Out -Recurse -Force
 Copy-Item (Join-Path $Target 'lepton.dll') (Join-Path $Out 'lepton.dll') -Force
 
 # bootstrap.exe keeps all its resources (manifest, ...) but icons (3, 14) and version (16),

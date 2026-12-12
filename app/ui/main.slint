@@ -1,10 +1,10 @@
 import { Theme, Icons, Metrics } from "theme.slint";
-import { Bridge, Overlay, TabData, BarData, SuggestData, ExtData, DownloadData, PaneBox, DividerBox, MenuData, DragData, PartKind, TabLook, BarKind, BarEdge, DlLook, DlCmd } from "bridge.slint";
-import { BarView, AutoBar, Hole, IconButton, TitleBar, WindowGrips } from "parts.slint";
+import { Bridge, Overlay, TabData, BarData, SuggestData, ExtData, DownloadData, PaneBox, DividerBox, MenuData, DragData, PartKind, TabLook, BarKind, BarEdge, DlLook, DlCmd, EngineBarData } from "bridge.slint";
+import { BarView, AutoBar, Hole, IconButton, TitleBar, WindowGrips, EngineBanner } from "parts.slint";
 import { AboutSlint, ScrollView } from "std-widgets.slint";
 export { FloatWindow } from "float.slint";
 
-export { Theme, Metrics, Bridge, Overlay, TabData, BarData, SuggestData, ExtData, DownloadData, PaneBox, DividerBox, MenuData, DragData, PartKind, TabLook, BarKind, BarEdge, DlLook, DlCmd }
+export { Theme, Metrics, Bridge, Overlay, TabData, BarData, SuggestData, ExtData, DownloadData, PaneBox, DividerBox, MenuData, DragData, PartKind, TabLook, BarKind, BarEdge, DlLook, DlCmd, EngineBarData }
 
 component MenuRow inherits Rectangle {
     in property <string> label;
@@ -222,7 +222,7 @@ export component MainWindow inherits Window {
     property <length> gap: fullscreen ? 0px : Metrics.gap;
     property <length> pad-l: left-bars.length > 0 && !fullscreen ? 0px : gap;
     property <length> pad-r: right-bars.length > 0 && !fullscreen ? 0px : gap;
-    property <length> pad-t: (top-bars.length > 0 || notice != "") && !fullscreen ? 0px : gap;
+    property <length> pad-t: (top-bars.length > 0 || notice != "" || Bridge.engine-bar.shown) && !fullscreen ? 0px : gap;
     property <length> pad-b: bottom-bars.length > 0 && !fullscreen ? 0px : gap;
     out property <length> card-radius: fullscreen ? 0px : Theme.radius;
 
@@ -256,6 +256,9 @@ export component MainWindow inherits Window {
                     clicked => { root.dismiss-notice(); }
                 }
             }
+        }
+        if Bridge.engine-bar.shown && !fullscreen: EngineBanner {
+            data: Bridge.engine-bar;
         }
         HorizontalLayout {
             vertical-stretch: 1;

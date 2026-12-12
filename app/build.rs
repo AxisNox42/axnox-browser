@@ -14,6 +14,12 @@ fn main() {
         // engine, whose GPU process then crashes on DirectComposition) and common controls 6
         res.set_manifest(MANIFEST);
         res.compile().expect("windows resource");
+        // the engine build as a DLL (bootstrap's lepton.exe): the engine may be downloaded later,
+        // so libcef.dll loads on first use, from the folder RunWinMain points at
+        if std::env::var_os("CARGO_FEATURE_CEF").is_some() {
+            println!("cargo:rustc-link-arg-cdylib=/DELAYLOAD:libcef.dll");
+            println!("cargo:rustc-link-arg-cdylib=delayimp.lib");
+        }
     }
 }
 

@@ -29,7 +29,7 @@ function shot(src, kind) {
 function item(it) {
   const box = el("section", "item");
   const h = el("h3");
-  h.append(el("span", `tag ${it.kind}`, it.kind === "fix" ? "고침" : "새 기능"), document.createTextNode(it.title));
+  h.append(el("span", `tag ${it.kind}`, it.kind === "fix" ? "고침" : it.kind === "notice" ? "알림" : "새 기능"), document.createTextNode(it.title));
   box.append(h, el("p", null, it.text));
   const pics = [];
   if (it.before) pics.push(shot(it.before, "before"));

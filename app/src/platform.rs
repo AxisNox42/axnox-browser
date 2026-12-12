@@ -106,6 +106,16 @@ pub fn send_ctrl_key(key: u8) {
     }
 }
 
+/// The exe that starts Lepton: `lepton.exe` even while the WebView2 stand-in
+/// (`lepton-webview.exe`, next to it) runs, so the default-browser entry, shortcuts and the
+/// uninstall icon keep pointing at the one that switches to the engine once it's downloaded.
+pub fn launcher_exe() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let is_alt = exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("lepton-webview.exe"));
+    let main = exe.with_file_name("lepton.exe");
+    Some(if is_alt && main.is_file() { main } else { exe })
+}
+
 /// Smoke tests on another virtual desktop: `AXNOX_TEST_DESKTOP=<desktop GUID>` (from
 /// `HKCU\...\Explorer\VirtualDesktops\VirtualDesktopIDs`). Windows lets a process move only
 /// its own windows there, so the app does it itself; new windows start off screen until moved.
@@ -118,12 +128,69 @@ pub fn test_desktop() -> Option<windows::core::GUID> {
     })
 }
 
+/// Test runs: if a test window gets activated anyway (Windows lets any process take the
+/// foreground once the user has been idle for a while), hand the foreground straight back to
+/// the window the user had, so their screen never switches to the test desktop.
+fn give_focus_back(h: HWND) {
+    use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, WM_ACTIVATE};
+    unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
+        // WM_ACTIVATE: low word of wParam != WA_INACTIVE, lParam = the window losing activation
+        if msg == WM_ACTIVATE && (w.0 & 0xffff) != 0 {
+            hand_back(HWND(l.0 as _));
+        }
+        DefSubclassProc(h, msg, w, l)
+    }
+    unsafe {
+        let _ = SetWindowSubclass(h, Some(proc), 0x4C45_5054, 0);
+        // already in front (activated when it was created): give it back before the move
+        if is_ours(GetForegroundWindow()) {
+            hand_back(HWND::default());
+        }
+    }
+}
+
+/// The window the user had in front when this test run started (see [`remember_user_window`]).
+static USER_WINDOW: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Test runs: notes the user's foreground window before this process makes any window.
+pub fn remember_user_window() {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    if test_desktop().is_none() {
+        return;
+    }
+    let h = unsafe { GetForegroundWindow() };
+    if !is_ours(h) {
+        USER_WINDOW.store(h.0 as isize, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn is_ours(h: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let mut pid = 0;
+    !h.is_invalid() && unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) } != 0 && pid == std::process::id()
+}
+
+/// Puts `prev` (or else the window noted at start) back in front.
+fn hand_back(prev: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SetForegroundWindow};
+    let to = if !prev.is_invalid() && !is_ours(prev) { prev } else { HWND(USER_WINDOW.load(std::sync::atomic::Ordering::Relaxed) as _) };
+    if to.is_invalid() || !unsafe { IsWindow(Some(to)) }.as_bool() {
+        crate::log::line("test desktop: a test window was activated and there is no window to give it back to");
+        return;
+    }
+    let ok = unsafe { SetForegroundWindow(to) }.as_bool();
+    crate::log::line(&format!("test desktop: a test window was activated, gave the foreground back ({ok})"));
+}
+
 /// Moves `h` to the test desktop (if any); `place`: then back on screen at (40, 40).
 pub fn to_test_desktop(h: HWND, place: bool) {
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
     let Some(g) = test_desktop() else { return };
+    give_focus_back(h);
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         // only once the window is surely off the user's desktop does it come back on screen

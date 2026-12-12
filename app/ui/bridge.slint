@@ -107,6 +107,15 @@ export struct DownloadData {
     state: DlLook,
 }
 
+// The engine banner under the notice bar (see docs/Plans/2026-12-13_engine-download_ui.md).
+// percent: -1 no bar, 0..100 progress, 101 busy (no figure); action: "" or the button's text.
+export struct EngineBarData {
+    shown: bool,
+    text: string,
+    percent: int,
+    action: string,
+}
+
 // A split pane (page-area coordinates). The chrome draws its outline in the gap around it.
 export struct PaneBox {
     x: length,
@@ -163,6 +172,7 @@ export global Bridge {
     // the chosen built-in app icon (window and taskbar)
     in property <image> app-icon;
     in property <string> engine-name;
+    in property <EngineBarData> engine-bar;
     // rows of the main menu and of the open tab menu; `menu-gaps`: how many have a line above
     in property <[MenuData]> menu-rows;
     in property <int> menu-gaps;
@@ -188,6 +198,9 @@ export global Bridge {
     callback new-tab();
     // the settings button
     callback open-settings();
+    // the engine banner's button / its X
+    callback engine-action();
+    callback engine-hide();
     callback close-tab(int);
     callback activate-tab(int);
     // the X of a split group's row: every pane's tab

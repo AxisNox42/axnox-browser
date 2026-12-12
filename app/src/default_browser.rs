@@ -56,7 +56,7 @@ fn registered() -> bool {
     };
     let end = buf.iter().position(|&c| c == 0).unwrap_or(0);
     let cmd = String::from_utf16_lossy(&buf[..end]);
-    let Ok(exe) = std::env::current_exe() else { return false };
+    let Some(exe) = crate::platform::launcher_exe() else { return false };
     ok && cmd.trim().trim_matches('"').eq_ignore_ascii_case(&exe.display().to_string())
 }
 
@@ -78,7 +78,7 @@ fn set(key: &str, name: Option<&str>, value: &str) -> Result<(), String> {
 
 /// Writes (or refreshes) the registration for the running exe.
 pub fn register() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = crate::platform::launcher_exe().ok_or("실행 파일 위치를 알 수 없습니다")?;
     let exe = exe.display().to_string();
     let open = format!("\"{exe}\" \"%1\"");
     let icon = format!("{exe},{}", ICON.load(Ordering::Relaxed));

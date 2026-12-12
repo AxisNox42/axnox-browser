@@ -7,6 +7,7 @@ pub const OLD_APP_NAME: &str = "AxNox Browser";
 pub mod ctxmenu;
 pub mod downloads;
 pub mod drag;
+pub mod engine_pkg;
 pub mod extensions;
 pub mod history;
 pub mod keys;

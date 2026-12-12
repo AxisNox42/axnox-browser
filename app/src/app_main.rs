@@ -19,6 +19,7 @@ mod events;
 #[cfg_attr(target_os = "macos", path = "mac/extensions.rs")]
 #[cfg_attr(all(windows, feature = "cef"), path = "cef/extensions.rs")]
 mod extensions;
+mod engine_fetch;
 mod fetch;
 mod log;
 #[cfg_attr(target_os = "macos", path = "mac/lean.rs")]
@@ -69,6 +70,15 @@ fn args() -> Args {
             "--ui-dir" => a.ui_dir = it.next().map(PathBuf::from),
             "--data-dir" => a.data_dir = it.next().map(PathBuf::from),
             "--policy-scale" => a.policy_scale = it.next().and_then(|v| v.parse().ok()).unwrap_or(1),
+            // a restart into the downloaded engine: the old process must be gone first
+            "--wait-pid" => {
+                if let Some(pid) = it.next().and_then(|v| v.parse().ok()) {
+                    #[cfg(windows)]
+                    engine_fetch::wait_for(pid);
+                    #[cfg(not(windows))]
+                    let _: u32 = pid;
+                }
+            }
             _ => a.urls.push(single::to_url(&x)),
         }
     }
@@ -86,6 +96,9 @@ fn main() -> Result<(), slint::PlatformError> {
     if let Some(code) = webview::subprocess() {
         std::process::exit(code);
     }
+    // test runs: note the user's window first, to give the foreground back if ours takes it
+    #[cfg(windows)]
+    platform::remember_user_window();
     // the installer registers / unregisters the app as a browser with these
     match std::env::args().nth(1).as_deref() {
         Some("--register") => {
@@ -189,6 +202,8 @@ fn main() -> Result<(), slint::PlatformError> {
     br.on_stop(|| push(Ev::Stop));
     br.on_new_tab(|| push(Ev::NewTab));
     br.on_open_settings(|| push(Ev::Menu(lepton::menus::Cmd::Settings)));
+    br.on_engine_action(|| push(Ev::EngineCmd(browser::engine::EngineCmd::Action)));
+    br.on_engine_hide(|| push(Ev::EngineCmd(browser::engine::EngineCmd::Hide)));
     br.on_close_tab(|id| push(Ev::CloseTab(id as u64)));
     br.on_activate_tab(|id| push(Ev::ActivateTab(id as u64)));
     br.on_close_group(|id| push(Ev::CloseGroup(id as u64)));
@@ -318,7 +333,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let b = Rc::new(RefCell::new(Browser::new(
         &ui,
         engine,
-        Options { data: data.clone(), settings: settings.clone(), policy_scale: a.policy_scale, pack_layout, theme: ui_cfg.theme.clone() },
+        Options { data: data.clone(), settings: settings.clone(), policy_scale: a.policy_scale, pack_layout, theme: ui_cfg.theme.clone(), data_dir: a.data_dir.clone() },
     )));
     {
         let b2 = b.clone();
@@ -350,6 +365,12 @@ fn main() -> Result<(), slint::PlatformError> {
             platform::to_test_desktop(h, true);
             platform::style_title_bar(h, (bg.0, bg.1, bg.2));
             single::listen(&data, |urls| push(Ev::Remote(urls)));
+            // the WebView2 build fetches the Lepton engine; the engine build tidies older versions
+            if engine_fetch::wanted() {
+                engine_fetch::start();
+            } else if cfg!(feature = "cef") {
+                std::thread::spawn(|| lepton::engine_pkg::cleanup_old(&lepton::engine_pkg::root(), &lepton::engine_pkg::builtin().version));
+            }
             let mut bm = b2.borrow_mut();
             let (session, warn) = load_session(&data.join(files::SESSION));
             if let Some(w) = warn {

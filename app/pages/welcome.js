@@ -33,6 +33,16 @@ const $ = (id) => document.getElementById(id);
 // window.ipc is missing only in a plain-browser preview
 const send = (msg) => window.ipc?.postMessage(JSON.stringify(msg));
 
+// the WebView2 stand-in fetches the Lepton engine meanwhile: say so on the last step
+window.axnoxEngine = (e) => {
+  const line = document.getElementById("engineLine");
+  if (!line || !e) return;
+  line.hidden = !e.fallback;
+  line.textContent = e.action === "restart"
+    ? "더 가벼운 Lepton 엔진이 준비됐습니다. 설정 › 엔진이나 위쪽 막대에서 다시 시작하면 바뀝니다."
+    : `더 가벼운 Lepton 엔진을 뒤에서 받고 있습니다 (${e.label}). 다 받으면 다시 시작할 때 바뀝니다.`;
+};
+
 let s = null; // current settings from the app
 let icons = {};
 let step = 0;
@@ -151,6 +161,7 @@ function finish() {
 }
 
 window.axnoxSettings = (data) => {
+  window.axnoxEngine(data.engine);
   s = data.settings;
   icons = data.engineIcons || {};
   $("defDot").classList.toggle("ok", !!data.isDefault);

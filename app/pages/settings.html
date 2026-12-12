@@ -43,6 +43,10 @@
   .toggle::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--text-2);transition:transform .25s var(--ease),background .25s var(--ease)}
   .toggle.on{background:var(--text);border-color:var(--text)}
   .toggle.on::after{transform:translateX(16px);background:var(--bg)}
+  /* web engine card */
+  .meter { width: 140px; height: 4px; border-radius: 4px; background: var(--s3); overflow: hidden; flex: none; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--text); transition: width .3s var(--ease); }
+  .meter.busy i { width: 100%; background: var(--text-3); }
   .warn { color: var(--danger); font-size: 13px; padding: 10px 0; }
   .muted { color: var(--text-3); font-size: 13px; padding: 12px 0; word-break: break-all; }
   #saved { color: var(--text-2); font-size: 12px; }
@@ -71,7 +75,7 @@
 <body>
 <nav class="toc" id="toc">
   <a href="#s-search">검색</a><a href="#s-look">모양</a><a href="#s-view">사이트 보기</a><a href="#s-split">화면 나누기</a>
-  <a href="#s-light">가볍게</a><a href="#s-privacy">개인정보</a><a href="#s-dl">다운로드</a><a href="#s-start">시작</a><a href="#s-pack">UI 팩</a>
+  <a href="#s-light">가볍게</a><a href="#s-privacy">개인정보</a><a href="#s-dl">다운로드</a><a href="#s-webengine">엔진</a><a href="#s-start">시작</a><a href="#s-pack">UI 팩</a>
 </nav>
 <main>
   <h1>설정 <span id="saved"></span></h1>
@@ -194,6 +198,18 @@
         <button class="btn sm" id="dlReset">기본값으로</button></div>
       <div class="row"><div class="t">저장할 때마다 위치 묻기<small>끄면 위 폴더에 바로 저장합니다</small></div>
         <button class="toggle" id="dlAsk" aria-label="저장할 때마다 위치 묻기"></button></div>
+    </div>
+  </section>
+
+  <section id="s-webengine">
+    <h2>엔진</h2>
+    <div class="card">
+      <div class="row"><div class="t">지금 쓰는 엔진<small id="weName"></small></div></div>
+      <div class="row" id="weRow"><div class="t">Lepton 엔진 <span id="weVer"></span><small id="weState"></small></div>
+        <div class="meter" id="weBar" hidden><i></i></div>
+        <button class="btn sm" id="weAct" hidden></button></div>
+      <div class="row"><div class="t">엔진 폴더<small id="weSize"></small></div>
+        <button class="btn sm" id="weFolder">폴더 열기</button></div>
     </div>
   </section>
 

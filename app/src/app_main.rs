@@ -5,6 +5,7 @@ mod app_icon;
 mod browser;
 mod chrome;
 mod clipboard;
+mod cursor;
 #[cfg_attr(target_os = "macos", path = "mac/default_browser.rs")]
 mod default_browser;
 #[cfg_attr(target_os = "macos", path = "mac/dropguide.rs")]
@@ -255,6 +256,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     ui.show()?;
     frame::shown(&ui);
+    cursor::start(&ui);
     {
         // minimize / restore: Windows sends a resize either way; ask the window which it is
         use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};

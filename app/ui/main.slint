@@ -393,8 +393,11 @@ export component MainWindow inherits Window {
         y: 0;
         width: root.width;
         height: Metrics.title-h;
-        property <bool> hovering: reveal.has-hover || bar.hovered;
         property <bool> keep;
+        // pointer place (see AutoBar): the top edge calls it, the bar plus slack keeps it
+        property <bool> zone-hover: Bridge.hit(0, 0, root.width, reveal.y + reveal.height)
+            || (keep && Bridge.hit(0, 0, root.width, Metrics.title-h + Metrics.keep-margin));
+        property <bool> hovering: Bridge.cursor-live ? zone-hover : (reveal.has-hover || bar.hovered);
         changed hovering => { if hovering { keep = true; } }
         Timer {
             interval: Metrics.panel-grace;
@@ -402,9 +405,13 @@ export component MainWindow inherits Window {
             triggered => { keep = false; }
         }
         property <bool> shown: hovering || keep;
+        // the strip above the page, minus the notice and engine rows: those stay clickable
+        // (the bar would slide over their buttons the moment the mouse reached them)
+        property <length> rows-above: (root.notice != "" && !root.fullscreen ? Metrics.notice-h : 0px)
+            + (Bridge.engine-bar.shown && !root.fullscreen ? Metrics.notice-h : 0px);
         reveal := TouchArea {
             y: root.win-maximized ? 0px : 2px;
-            height: max(2px, cy - self.y);
+            height: max(2px, cy - self.y - parent.rows-above);
         }
         Hole {
             name: "title";

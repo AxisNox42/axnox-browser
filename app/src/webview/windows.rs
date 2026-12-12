@@ -235,6 +235,8 @@ impl Page {
     fn build(engine: &mut Engine, parent: &impl HasWindowHandle, id: TabId, url: Option<&str>, js: Option<&str>) -> std::result::Result<Page, String> {
         let mut b = WebViewBuilder::new_with_web_context(&mut engine.context)
             .with_visible(false)
+            // wry focuses a new page by default, which activates its window: never on the test desktop
+            .with_focused(crate::platform::test_desktop().is_none())
             .with_devtools(true)
             .with_https_scheme(true)
             .with_background_color((0x12, 0x13, 0x15, 255))

@@ -739,8 +739,18 @@ export component AutoBar inherits Rectangle {
     // is cut out of the page too and counts as "on the panel". A short grace period keeps the
     // panel out when the pointer slips off it for a moment (hover also drops while the pointer
     // is over a button inside it).
-    property <bool> hovering: strip.has-hover || gap.has-hover || panel-ta.has-hover;
     property <bool> keep;
+    // out without the pointer: the open-at-start peek, the center search bar
+    property <bool> peeking: vertical && (Overlay.peek-tabs || (Overlay.cmd-open && Overlay.cmd-peek));
+    // where the pointer is (docs/Plans/2026-12-13_compact-autohide_spec.md): the edge strip
+    // calls it, and while it is out the panel, the gap and a little slack keep it
+    property <length> ux0: min(strip.x, px) - Metrics.keep-margin;
+    property <length> uy0: min(strip.y, py) - Metrics.keep-margin;
+    property <length> ux1: max(strip.x + strip.width, px + pw) + Metrics.keep-margin;
+    property <length> uy1: max(strip.y + strip.height, py + ph) + Metrics.keep-margin;
+    property <bool> zone-hover: Bridge.hit(strip.x, strip.y, strip.width, strip.height)
+        || ((keep || peeking) && Bridge.hit(ux0, uy0, ux1 - ux0, uy1 - uy0));
+    property <bool> hovering: Bridge.cursor-live ? zone-hover : (strip.has-hover || gap.has-hover || panel-ta.has-hover);
     changed hovering => { if hovering { keep = true; } }
     Timer {
         interval: Metrics.panel-grace;
@@ -752,8 +762,18 @@ export component AutoBar inherits Rectangle {
             Overlay.cmd-peek = false;
         }
     }
+    // a peek ends once the pointer has rested in the window off the panel for a while (a
+    // pointer outside the window hasn't looked yet)
+    Timer {
+        interval: Metrics.peek-grace;
+        running: Bridge.cursor-live && peeking && Bridge.cursor-in && !hovering;
+        triggered => {
+            Overlay.peek-tabs = false;
+            Overlay.cmd-peek = false;
+        }
+    }
     // the tab panel also comes out while the center search bar is open (Ctrl+T, Ctrl+L)
-    property <bool> shown: hovering || keep || (vertical && (Overlay.peek-tabs || (Overlay.cmd-open && Overlay.cmd-peek)))
+    property <bool> shown: hovering || keep || peeking
         || Overlay.ext-open || Overlay.ext-popup-open
         || (data.has-address && Bridge.address-focused) || Overlay.menu-open || Overlay.tab-menu-id >= 0 || Overlay.tab-dragging;
     property <length> px: edge == BarEdge.left ? area-x + inset : edge == BarEdge.right ? area-x + area-w - s - inset : area-x;

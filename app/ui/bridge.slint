@@ -135,6 +135,15 @@ export struct DividerBox {
 }
 
 export global Bridge {
+    // compact auto-hide: where the pointer is in the window (logical px), fed by the app
+    // (app/src/cursor.rs). Off (`cursor-live` false): the TouchAreas' own hover decides.
+    in property <bool> cursor-live;
+    in property <bool> cursor-in;
+    in property <length> cursor-x;
+    in property <length> cursor-y;
+    public pure function hit(x: length, y: length, w: length, h: length) -> bool {
+        cursor-in && cursor-x >= x && cursor-x < x + w && cursor-y >= y && cursor-y < y + h
+    }
     // split view: panes of the shown group and the dividers between them (empty: not split)
     in property <[PaneBox]> panes;
     in property <[DividerBox]> dividers;

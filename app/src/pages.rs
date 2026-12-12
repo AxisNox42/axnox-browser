@@ -108,6 +108,7 @@ const FILES: &[(&str, &[u8])] = files![
     "news.json",
     "news/1.2.0-engine-ready-after.webp",
     "news/1.2.0-engine-card-after.webp",
+    "news/1.2.0-compact-banner-after.webp",
     "news/1.1.0-settings-after.webp",
     "news/1.1.0-videomenu-before.webp",
     "news/1.1.0-videomenu-after.webp",

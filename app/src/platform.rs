@@ -142,12 +142,37 @@ fn give_focus_back(h: HWND) {
         }
         DefSubclassProc(h, msg, w, l)
     }
+    block_activation();
     unsafe {
         let _ = SetWindowSubclass(h, Some(proc), 0x4C45_5054, 0);
         // already in front (activated when it was created): give it back before the move
         if is_ours(GetForegroundWindow()) {
             hand_back(HWND::default());
         }
+    }
+}
+
+/// Test runs: refuses every activation of this thread's windows (a CBT hook), so neither the
+/// app nor the engine (giving a new page focus) can bring a window to the front, even for a
+/// moment. The subclass in [`give_focus_back`] stays as the fallback.
+fn block_activation() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, SetWindowsHookExW, HCBT_ACTIVATE, HHOOK, WH_CBT};
+    static ON: AtomicBool = AtomicBool::new(false);
+    unsafe extern "system" fn cbt(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if code == HCBT_ACTIVATE as i32 {
+            return LRESULT(1); // non-zero: the activation doesn't happen
+        }
+        CallNextHookEx(Some(HHOOK::default()), code, w, l)
+    }
+    if ON.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    match unsafe { SetWindowsHookExW(WH_CBT, Some(cbt), None, GetCurrentThreadId()) } {
+        Ok(_) => crate::log::line("test desktop: window activation blocked"),
+        Err(e) => crate::log::line(&format!("test desktop: couldn't block activation: {e}")),
     }
 }
 
@@ -160,6 +185,7 @@ pub fn remember_user_window() {
     if test_desktop().is_none() {
         return;
     }
+    block_activation();
     let h = unsafe { GetForegroundWindow() };
     if !is_ours(h) {
         USER_WINDOW.store(h.0 as isize, std::sync::atomic::Ordering::Relaxed);

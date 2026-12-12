@@ -322,6 +322,10 @@ impl Browser {
             Ev::OpenNotices => self.open_notices(),
             Ev::Hole(name, rect) => {
                 let popup_gone = rect.is_none() && name == extensions::POPUP_HOLE;
+                // compact auto-hide coming and going, for the smoke test (not while it slides)
+                if (name.starts_with("auto-") || name == "title") && self.holes.contains_key(&name) != rect.is_some() {
+                    crate::log::line(&format!("autohide: {name} {}", if rect.is_some() { "shown" } else { "hidden" }));
+                }
                 match rect {
                     Some(r) => self.holes.insert(name, r),
                     None => self.holes.remove(&name),

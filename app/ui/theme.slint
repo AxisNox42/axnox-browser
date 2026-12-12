@@ -58,6 +58,10 @@ export global Metrics {
     out property <length> collapsed-bar: 14px;
     out property <length> panel-inset: 6px;
     out property <duration> panel-grace: 350ms;
+    // compact: how long the pointer rests in the window off an open-at-start panel before it goes
+    out property <duration> peek-grace: 1200ms;
+    // compact: slack around a shown panel before the pointer counts as off it (no flicker)
+    out property <length> keep-margin: 8px;
     out property <length> notice-h: 30px;
     // our own title bar (Windows): thin, the window buttons a bit wider than tall
     out property <length> title-h: 30px;

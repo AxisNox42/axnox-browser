@@ -64,7 +64,9 @@ Invoke-Cargo 'build --release -p lepton-app' $webTarget
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
 $cmake = "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake"
 $path = (@("$cmake\Ninja", "$cmake\CMake\bin") | Where-Object { Test-Path $_ }) -join ';'
-Invoke-Cargo 'build --release -p lepton-app --features cef' $cefTarget @{ CEF_PATH = $cefBin; PATH = "$path;$env:PATH" }
+# --lib: only lepton.dll is shipped; building the bin too links two "lepton" targets that
+# write the same deps\lepton.pdb at once (LNK1201 now and then)
+Invoke-Cargo 'build --release -p lepton-app --features cef --lib' $cefTarget @{ CEF_PATH = $cefBin; PATH = "$path;$env:PATH" }
 }
 foreach ($f in "$webTarget\release\lepton.exe", "$cefTarget\release\lepton.dll", "$cefTarget\release\lepton.exe") {
   if (-not (Test-Path $f)) { throw "missing build output: $f" }

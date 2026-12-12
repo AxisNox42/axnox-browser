@@ -233,6 +233,8 @@ fn ipc(tab: &Rc<Cell<TabId>>, from: &str, body: String, ordinary: bool) {
         if let Some(m) = PipMsg::parse(cmd) {
             send(tab, PageEv::Pip(m));
         }
+    } else if body == "find:press" {
+        send(tab, PageEv::FindPress);
     } else if let Some(m) = body.strip_prefix("ext:").filter(|_| !ordinary && id == crate::browser::extensions::POPUP) {
         send(tab, PageEv::ExtPopup(m.into()));
     } else if body == "store:add" && from.starts_with(lepton::extensions::STORE) {
@@ -416,9 +418,21 @@ wrap_life_span_handler! {
 
         fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
             // a child page: CEF would otherwise send WM_CLOSE to our main window
-            let id = browser.map(|b| b.identifier()).unwrap_or(-1);
+            let browser_ref = browser.as_deref();
+            let id = browser_ref.map(|b| b.identifier()).unwrap_or(-1);
             crate::log::line(&format!("cef: do_close {id}"));
-            if !CLOSING.with(|c| c.borrow().contains(&id)) {
+            if CLOSING.with(|c| c.borrow().contains(&id)) {
+                // the app closes it: take the window down here (returning 0 would make the
+                // engine close our main window)
+                if let Some(b) = browser_ref {
+                    let h = hwnd_of(b);
+                    if !h.is_invalid() {
+                        unsafe {
+                            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(h);
+                        }
+                    }
+                }
+            } else {
                 // the page called window.close(): the app closes the tab (and the page with it)
                 send(&self.tab, PageEv::CloseWindow);
             }

@@ -364,6 +364,7 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let b2 = b.clone();
         ui.window().on_close_requested(move || {
+            log::line("main window: close requested");
             let Ok(mut b) = b2.try_borrow_mut() else { return slint::CloseRequestResponse::KeepWindowShown };
             if !b.confirm_quit() {
                 return slint::CloseRequestResponse::KeepWindowShown;
@@ -374,6 +375,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     slint::run_event_loop()?;
+    log::line("event loop ended");
     b.borrow_mut().shutdown();
     #[cfg(all(windows, feature = "cef"))]
     webview::finish();

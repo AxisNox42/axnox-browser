@@ -171,6 +171,9 @@ pub enum PageEv {
     /// Find in page: the match shown (1-based, 0: none) of how many.
     #[cfg_attr(not(feature = "cef"), allow(dead_code))]
     Found(i32, i32),
+    /// Find in page: a click in the page wiped the highlights.
+    #[cfg_attr(not(feature = "cef"), allow(dead_code))]
+    FindPress,
 }
 
 /// What a download did (from the web engine).

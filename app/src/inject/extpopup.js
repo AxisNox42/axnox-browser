@@ -6,8 +6,12 @@
   // To the engine every web view is a window of its own, so "the active tab" would be the popup
   // itself: answer with the tab the user is looking at.
   const here = __TAB__;
-  const tabs = globalThis.chrome?.tabs;
-  if (tabs?.query) {
+  // CEF runs this before the extension API is in place: patch as soon as it is (the popup's own
+  // scripts run after the document starts parsing)
+  const patch = () => {
+    const tabs = globalThis.chrome?.tabs;
+    if (!tabs?.query) return false;
+    if (tabs.query.__lepton) return true;
     const query = tabs.query.bind(tabs);
     const find = async (what) => {
       if (!what?.active && !what?.highlighted) return query(what);
@@ -24,6 +28,13 @@
       if (!cb) return r;
       r.then(cb, () => cb([]));
     };
+    tabs.query.__lepton = true;
+    return true;
+  };
+  if (!patch()) {
+    const mo = new MutationObserver(() => patch() && mo.disconnect());
+    mo.observe(document, { childList: true, subtree: true });
+    document.addEventListener("readystatechange", patch);
   }
 
   let last = "";

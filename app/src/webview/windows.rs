@@ -381,6 +381,7 @@ impl Page {
 
     pub fn find(&self, _text: &str, _forward: bool, _next: bool) {}
 
+    pub fn refind(&self, _text: &str) {}
     pub fn stop_find(&self) {}
 
     /// Opens WebView2's own find bar (it answers Ctrl+F once the page has the keyboard).

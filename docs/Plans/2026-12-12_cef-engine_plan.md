@@ -52,3 +52,10 @@
 - 새 검색(`findNext=false`)은 하이라이트만 하고 현재 위치를 0으로 알림 → 첫 결과가 오면 한 번 다음으로 보내 1/N부터 보이게 함(빌드만, 시험 창 확인 전).
 - 우클릭으로 메뉴를 열면 하이라이트가 사라짐(Chromium이 클릭 위치를 선택하며 지우는 것으로 보임).
 - 캡처: `add_dev_tools_message_observer` 등록 → `Page.captureScreenshot` 보낸 메시지 번호로 응답을 찾아 base64 PNG를 풂. 등록은 응답 뒤 다음 캡처 때 놓음.
+
+## 4단계 결과 (남은 확인, 2026-12-12)
+
+- 찾기: 새 검색은 첫 결과가 선택된 채 "1/N". Chromium은 페이지를 클릭하면(왼쪽·오른쪽) 하이라이트를 지움 → 막대가 열린 동안만(`window.__leptonFind`) `inject/find.js`가 클릭 150ms 뒤 알리고, 앱이 `stop_finding(0)` 후 같은 글자로 다시 찾음(같은 검색은 엔진이 무시). 바로 다시 찾으면 클릭이 다시 지워서 150ms를 둠.
+- 확장 팝업: 열림·크기·Esc 닫힘 확인. CEF에서는 주입 스크립트가 돌 때 `chrome.tabs`가 아직 없어 `tabs.query` 고치기가 빠졌음 → 생기는 즉시(문서 변경·readystatechange) 고침. uBOL 팝업이 지금 탭(example.com)을 보여 줌.
+- 페이지 닫기: 자식 창을 `DestroyWindow`로 먼저 없애면 CEF가 최상위 창(메인 창)에 WM_CLOSE를 보내 앱 전체가 닫혔음 → 창을 숨기고 `close_browser(1)`, `DoClose`에서 앱이 닫는 페이지면 창을 없애고 1을 돌려줌.
+- 추적 방지: `profile.cookie_controls_mode`는 있음·바꿀 수 있음(has/can=1)인데 SetPreference가 오류 글 없이 0을 돌려줌(페이지의 요청 컨텍스트로도 같음). DevTools `Network.setCookieControls`는 `{}` 성공이지만 example.com 안의 example.org iframe 쿠키가 그대로 저장됨. 미해결.

@@ -98,6 +98,7 @@ impl Browser {
             PageEv::Menu(m) => return self.page_menu(id, m),
             PageEv::Captured(png, copy) => return self.captured(id, png, copy),
             PageEv::Found(at, of) => return self.found(id, at, of),
+            PageEv::FindPress => return self.find_again(id),
             PageEv::Focused => {
                 self.close_overlays();
                 self.close_page_menu(true);

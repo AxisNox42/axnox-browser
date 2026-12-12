@@ -296,6 +296,7 @@ impl Page {
 
     pub fn find(&self, _text: &str, _forward: bool, _next: bool) {}
 
+    pub fn refind(&self, _text: &str) {}
     pub fn stop_find(&self) {}
 
     /// Opens the in-page find bar (`find.js`).

@@ -145,6 +145,8 @@ pub struct Browser {
     find_tab: Option<TabId>,
     /// A new search was sent and has not reported a match yet.
     find_fresh: bool,
+    /// The match shown last (the engine says 0 after marking the matches again).
+    find_at: i32,
 }
 
 impl Browser {
@@ -204,6 +206,7 @@ impl Browser {
             stale: Cell::default(),
             find_tab: None,
             find_fresh: false,
+            find_at: 0,
             ext,
             saved_session: RefCell::default(),
             page_menu: None,

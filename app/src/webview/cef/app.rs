@@ -272,6 +272,7 @@ wrap_render_process_handler! {
                 run(super::DIRTY_JS);
                 run(super::CANVAS_JS);
                 run(super::STORE_JS);
+                run(super::FIND_JS);
                 if let Some(js) = EXTRA.with(|e| e.borrow().get(&b.identifier()).cloned()) {
                     run(&js);
                 }

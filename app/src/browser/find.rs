@@ -25,11 +25,13 @@ impl Browser {
         ov.set_find_x(ui.get_cx() + r.x + r.w - 8.0);
         ov.set_find_y(ui.get_cy() + r.y + 8.0);
         p.focus_parent();
+        p.eval("window.__leptonFind=1");
         if self.find_tab == Some(id) {
             ov.set_find_focus(ov.get_find_focus() + 1);
             return;
         }
         self.find_tab = Some(id);
+        self.find_at = 0;
         ov.set_find_count("".into());
         ov.set_find_open(true);
         // the text from last time is shown selected: search it again at once
@@ -44,6 +46,7 @@ impl Browser {
         let Some(p) = self.find_tab.and_then(|t| self.pages.get(&t)) else { return };
         p.find(text, true, false);
         self.find_fresh = !text.is_empty();
+        self.find_at = 0;
         if text.is_empty() {
             if let Some(ui) = self.ui() {
                 ui.global::<Overlay>().set_find_count("".into());
@@ -73,6 +76,7 @@ impl Browser {
         let Some(id) = self.find_tab.take() else { return };
         if let Some(p) = self.pages.get(&id) {
             p.stop_find();
+            p.eval("window.__leptonFind=0");
             if self.tabs.active() == Some(id) {
                 p.focus();
             }
@@ -87,7 +91,21 @@ impl Browser {
         if let Some(id) = self.find_tab.take() {
             if let Some(p) = self.pages.get(&id) {
                 p.stop_find();
+                p.eval("window.__leptonFind=0");
             }
+        }
+    }
+
+    /// A click in the page wiped the highlights (Chromium does that): mark the matches again.
+    pub(super) fn find_again(&mut self, id: TabId) {
+        if self.find_tab != Some(id) {
+            return;
+        }
+        let Some(ui) = self.ui() else { return };
+        let text = ui.global::<Overlay>().get_find_text().to_string();
+        if let (Some(p), false) = (self.pages.get(&id), text.is_empty()) {
+            self.find_fresh = false;
+            p.refind(&text);
         }
     }
 
@@ -102,6 +120,9 @@ impl Browser {
                 return self.find_step(true);
             }
         }
+        // marked again after a click: the engine forgets which match was shown
+        let at = if at == 0 && of > 0 { self.find_at.min(of) } else { at };
+        self.find_at = at;
         if let Some(ui) = self.ui() {
             ui.global::<Overlay>().set_find_count(format!("{at}/{of}").into());
         }

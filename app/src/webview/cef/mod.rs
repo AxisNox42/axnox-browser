@@ -42,6 +42,8 @@ pub(crate) const CANVAS_JS: &str = include_str!("../../inject/canvas.js");
 pub(crate) const STORE_JS: &str = include_str!("../../inject/webstore.js");
 /// For an extension's popup: its size, and which tab is on screen.
 const EXT_JS: &str = include_str!("../../inject/extpopup.js");
+/// Tells the app when a click wiped the find highlights.
+pub(crate) const FIND_JS: &str = include_str!("../../inject/find.js");
 /// Tells the app when a page plays sound (CEF reports it only to an audio handler, which would
 /// take the sound away from the speakers).
 pub(crate) const AUDIO_JS: &str = include_str!("../../inject/audio.js");
@@ -162,17 +164,25 @@ pub(crate) fn hwnd_of(b: &Browser) -> HWND {
     HWND(h)
 }
 
-/// Closes a page without asking it (unload handlers are skipped, as with WebView2): taking its
-/// window down is what ends a child browser.
+/// Closes a page without asking it (unload handlers are skipped, as with WebView2). It goes
+/// away at once; the engine then asks `DoClose`, which takes its window down. (Destroying the
+/// window first makes the engine close the top-level window: the whole app.)
 pub(super) fn destroy(b: &Browser) {
     let h = hwnd_of(b);
-    if let Some(host) = b.host() {
-        client::closing(&host);
-    }
     if !h.is_invalid() {
         unsafe {
-            let _ = DestroyWindow(h);
+            let _ = ShowWindow(h, SW_HIDE);
         }
+    }
+    match b.host() {
+        Some(host) => {
+            client::closing(&host);
+            host.close_browser(1);
+        }
+        None if !h.is_invalid() => unsafe {
+            let _ = DestroyWindow(h);
+        },
+        None => {}
     }
 }
 
@@ -372,6 +382,15 @@ impl Page {
             } else {
                 h.find(Some(&CefString::from(text)), forward as i32, 0, next as i32);
             }
+        }
+    }
+
+    /// Marks the matches again after a click wiped them (the engine ignores the same search
+    /// unless the old one is stopped first).
+    pub fn refind(&self, text: &str) {
+        if let Some(h) = self.host() {
+            h.stop_finding(0);
+            h.find(Some(&CefString::from(text)), 1, 0, 0);
         }
     }
 

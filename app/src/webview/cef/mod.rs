@@ -9,7 +9,7 @@ mod app;
 mod client;
 mod scheme;
 
-pub use app::{finish, preload_extensions, subprocess};
+pub use app::{finish, preload_extensions, preload_tracking, set_sandbox, subprocess, third_party_blocked};
 pub(crate) use app::loaded_extensions;
 pub(crate) use client::devtools_call;
 use crate::events::{push, Ev, PageEv};

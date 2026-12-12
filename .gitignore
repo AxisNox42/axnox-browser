@@ -3,3 +3,4 @@ target/
 .worktrees/
 target-cef/
 run-cef/
+run-cef-sb/

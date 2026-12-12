@@ -51,6 +51,10 @@ impl Browser {
             }
             if s.tracking != self.settings.tracking {
                 crate::webview::profile::set_tracking(&p.webview(), &s.tracking);
+                #[cfg(feature = "cef")]
+                if (s.tracking == "strict") != crate::webview::third_party_blocked() {
+                    self.notice("추적 방지 바꾼 내용은 Lepton을 다시 시작하면 적용됩니다");
+                }
             }
         }
         if s.zoom != self.settings.zoom {

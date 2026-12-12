@@ -4,6 +4,12 @@ version = "1.1.0"
 edition = "2021"
 description = "Lepton - light, customizable browser (Slint chrome + system webview)"
 
+# the sandboxed build: CEF's bootstrap.exe loads this (tools/sandbox-bundle.ps1)
+[lib]
+name = "lepton"
+path = "src/dll.rs"
+crate-type = ["cdylib"]
+
 [[bin]]
 name = "lepton"
 path = "src/main.rs"

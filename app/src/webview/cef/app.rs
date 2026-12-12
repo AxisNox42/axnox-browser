@@ -8,6 +8,30 @@ use std::time::{Duration, Instant};
 
 /// Unpacked extensions to load at start (Chromium takes them only then): (folder, id).
 static EXTENSIONS: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+/// The sandbox info from bootstrap.exe (the DLL build), else null: no sandbox.
+static SANDBOX: std::sync::atomic::AtomicPtr<std::ffi::c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// Run sandboxed (called by the DLL's entry point before anything else).
+pub fn set_sandbox(info: *mut std::ffi::c_void) {
+    SANDBOX.store(info, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn sandbox() -> *mut u8 {
+    SANDBOX.load(std::sync::atomic::Ordering::Relaxed).cast()
+}
+/// Third-party cookies are blocked this run (tracking prevention "strict", read at start).
+static THIRD_PARTY_BLOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Tracking prevention for this run: Chromium blocks third-party cookies only with a start-up
+/// switch, so a change in Settings takes effect at the next start.
+pub fn preload_tracking(level: &str) {
+    THIRD_PARTY_BLOCKED.store(level == "strict", std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether this run blocks third-party cookies.
+pub fn third_party_blocked() -> bool {
+    THIRD_PARTY_BLOCKED.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 thread_local! {
     static ARGS: RefCell<Option<args::Args>> = const { RefCell::new(None) };
@@ -28,7 +52,7 @@ pub fn subprocess() -> Option<i32> {
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let args = args::Args::new();
     let mut app = LeptonApp::new();
-    let code = execute_process(Some(args.as_main_args()), Some(&mut app), std::ptr::null_mut());
+    let code = execute_process(Some(args.as_main_args()), Some(&mut app), sandbox());
     if code >= 0 {
         return Some(code);
     }
@@ -55,7 +79,7 @@ pub(super) fn start(data: &Path) -> bool {
         let _ = std::fs::create_dir_all(data);
         let s = |p: &Path| CefString::from(p.to_string_lossy().as_ref());
         let settings = Settings {
-            no_sandbox: 1,
+            no_sandbox: if sandbox().is_null() { 1 } else { 0 },
             // the app's own arguments are links and our options: Chromium would open its own
             // (hidden) windows for the links. Engine options come from browser_switches.
             command_line_args_disabled: 1,
@@ -72,7 +96,7 @@ pub(super) fn start(data: &Path) -> bool {
             ..Default::default()
         };
         let mut app = LeptonApp::new();
-        Some(initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) == 1)
+        Some(initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), sandbox()) == 1)
     }) else {
         return false;
     };
@@ -141,6 +165,11 @@ fn browser_switches(cl: &mut CommandLine) {
     add(cl, "disable-component-update", None);
     // tabs of the same site share one renderer
     add(cl, "process-per-site", None);
+    // tracking prevention "strict": every third-party cookie (the profile preference for it
+    // can't be set from here, and the DevTools one doesn't stop cookies)
+    if third_party_blocked() {
+        add(cl, "test-third-party-cookie-phaseout", None);
+    }
     let ext: Vec<String> = EXTENSIONS.lock().unwrap().iter().map(|(d, _)| d.to_string_lossy().into_owned()).collect();
     if !ext.is_empty() {
         add(cl, "load-extension", Some(&ext.join(",")));

@@ -59,3 +59,19 @@
 - 확장 팝업: 열림·크기·Esc 닫힘 확인. CEF에서는 주입 스크립트가 돌 때 `chrome.tabs`가 아직 없어 `tabs.query` 고치기가 빠졌음 → 생기는 즉시(문서 변경·readystatechange) 고침. uBOL 팝업이 지금 탭(example.com)을 보여 줌.
 - 페이지 닫기: 자식 창을 `DestroyWindow`로 먼저 없애면 CEF가 최상위 창(메인 창)에 WM_CLOSE를 보내 앱 전체가 닫혔음 → 창을 숨기고 `close_browser(1)`, `DoClose`에서 앱이 닫는 페이지면 창을 없애고 1을 돌려줌.
 - 추적 방지: `profile.cookie_controls_mode`는 있음·바꿀 수 있음(has/can=1)인데 SetPreference가 오류 글 없이 0을 돌려줌(페이지의 요청 컨텍스트로도 같음). DevTools `Network.setCookieControls`는 `{}` 성공이지만 example.com 안의 example.org iframe 쿠키가 그대로 저장됨. 미해결.
+
+## 5단계 결과 (GPU·추적 방지·다운로드, 2026-12-13)
+
+- GPU: 시작 때 GPU 프로세스가 6번 죽고(0x80000003) 페이지에 WebGL이 아예 없었음. GPU 프로세스는 정상 시작(약 130ms)하고 페이지가 그릴 면(CreateCommandBuffer)을 요청할 때 죽음. `--in-process-gpu`·`--disable-direct-composition`·`--disable-gpu-compositing`이면 정상, `--disable-gpu-sandbox`·`--use-angle=d3d11on12`는 그대로 → DirectComposition이 원인. 메인 창은 layered가 아님. 시험 창(데스크톱 2, 화면 밖에서 옮김) 때문인지 실제 화면에서도 그런지는 사용자 화면에서 시험할 수 없어 모름 → 처음엔 `--disable-direct-composition`으로 막았으나, 진짜 원인은 6단계의 매니페스트 없음(아래).
+- 추적 방지: `--test-third-party-cookie-phaseout`이면 제3자 쿠키가 막힘(example.com 안 example.org iframe의 `document.cookie`가 빈 값, 첫 사이트 쿠키는 그대로). 시작 때만 줄 수 있어 설정 "엄격"은 다음 시작부터 적용(바꾸면 알림), 나머지 단계는 Chromium에 해당 기능이 없어 막지 않음.
+- 다운로드: 모두 "받기가 중단됨"(이유 1, 파일 실패) → 저장 경로에 `/`·`\` 섞임(설정 `download_dir`이 `/` 경로일 때). Windows 구분자로 맞춘 뒤 완료.
+- Chrome 레지스트리 확장(`HKCU\Software\Google\Chrome\Extensions`): 엔진이 읽지만 이 PC 키 2개는 값이 없어 설치 안 됨(프로필 확인). 다른 앱이 `update_url`을 넣으면 스토어에서 받아 설치될 수 있음 — 막는 스위치는 못 찾음, 위험 낮음으로 둠.
+- 남은 것: H.264/AAC 코덱(결정 필요), 엔진 파일 배포·샌드박스(bootstrap).
+
+## 6단계: 샌드박스 (bootstrap, 2026-12-13)
+
+- CEF의 `bootstrap.exe`가 샌드박스를 켠 뒤 같은 이름의 DLL에서 `RunWinMain(hInstance, cmd, show, sandbox_info, version_info)`를 부름. 앱을 DLL로도 빌드: `app/src/dll.rs`(cdylib `lepton.dll`)가 `RunWinMain`에서 `webview::set_sandbox`로 받은 정보를 `execute_process`·`initialize`에 넘기고(`no_sandbox` 0) 평소 `main()`을 그대로 실행. 프로그램 본문은 `app/src/app_main.rs`로 옮겨 `main.rs`(exe, 샌드박스 없음 — 개발용)와 `dll.rs`가 `include!`로 같이 씀. CEF 아닌 빌드에서는 DLL이 비어 있음.
+- 배포 묶음은 `tools/sandbox-bundle.ps1`: 엔진 파일 + `bootstrap.exe` → `lepton.exe`(리소스 중 아이콘 3·14·버전 16만 우리 exe 것으로 바꿈 — 그래야 작업 관리자·탐색기에 "CEF Bootstrap Application" 대신 Lepton) + `lepton.dll`.
+- 시제품(`proto/cef/dist-sb`)에서 확인: 모든 프로세스가 `lepton.exe`, 렌더러·저장소 서비스는 Untrusted, GPU는 Low, 브라우저·네트워크 서비스는 Medium(Chrome과 같음), 페이지 정상. 무결성 확인 `scratchpad/integrity.ps1`.
+- 함께: 앱 exe에 매니페스트가 아예 없었음(Windows 10 호환 항목이 없으면 엔진에 Windows 8로 보임) → `app/build.rs`가 Windows 10 호환·Common Controls 6 매니페스트를 넣음. 시제품으로 확인: 매니페스트 없는 exe는 GPU 프로세스 6번 죽음·WebGL 없음, 매니페스트 있는 bootstrap은 DirectComposition 켠 채 WebGL `ANGLE (AMD Radeon 780M, D3D11)` → 이게 원인. `--disable-direct-composition`은 뺌.
+- 앱 샌드박스판(`run-cef-sb`, 묶음 스크립트로 만듦)을 데스크톱 2에서 실행: 페이지 정상, WebGL `ANGLE (AMD Radeon 780M, D3D11)`, GPU 죽음 0번, 렌더러·저장소 Untrusted·GPU Low. 남은 것: 설치 프로그램(`tools/build.ps1`·`installer.nsi`)을 이 묶음으로 바꾸기 — 엔진 파일 약 130MB를 설치 파일에 넣을지 따로 받을지 결정 필요.

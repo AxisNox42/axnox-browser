@@ -26,6 +26,19 @@ pub const WELCOME: &str = "lepton://welcome";
 pub const HELP: &str = "lepton://help";
 
 pub const EXTENSIONS: &str = "lepton://extensions";
+/// What changed in each version, with pictures (opened once after an update).
+pub const NEWS: &str = "lepton://news";
+
+/// The update news (`pages/news.json`): `[{ "version": "1.1.0", ... }]`.
+const NEWS_JSON: &str = include_str!("../pages/news.json");
+
+/// Whether `version` has update news.
+pub fn has_news(version: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(NEWS_JSON)
+        .ok()
+        .and_then(|v| v.as_array().map(|a| a.iter().any(|e| e["version"] == version)))
+        .unwrap_or(false)
+}
 
 /// What to give the web view for a URL the user (or the app) wants to open.
 pub fn to_load(url: &str) -> String {
@@ -68,6 +81,8 @@ pub fn serve(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
+        Some("json") => "application/json; charset=utf-8",
+        Some("png") => "image/png",
         _ => "image/webp",
     };
     Response::builder().header(CONTENT_TYPE, mime).body(Cow::Borrowed(*body)).unwrap_or_default()
@@ -88,6 +103,12 @@ const FILES: &[(&str, &[u8])] = files![
     "help.js",
     "extensions.html",
     "extensions.js",
+    "news.html",
+    "news.js",
+    "news.json",
+    "news/1.1.0-settings-after.webp",
+    "news/1.1.0-videomenu-before.webp",
+    "news/1.1.0-videomenu-after.webp",
     "base.css",
     "guide/tour-1.webp",
     "guide/tour-2.webp",
@@ -130,6 +151,22 @@ document.addEventListener("DOMContentLoaded", () => {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn news_pictures_are_in_the_app() {
+        let news: serde_json::Value = serde_json::from_str(NEWS_JSON).expect("pages/news.json parses");
+        for v in news.as_array().expect("a list of versions") {
+            assert!(v["version"].is_string() && v["items"].is_array(), "{v}");
+            for it in v["items"].as_array().unwrap() {
+                for key in ["before", "after"] {
+                    if let Some(p) = it[key].as_str() {
+                        assert!(FILES.iter().any(|(n, _)| *n == p), "{p} is not in FILES");
+                    }
+                }
+            }
+        }
+        assert!(has_news(env!("CARGO_PKG_VERSION")), "this version has no update news");
+    }
 
     #[test]
     fn preview_copy_of_app_js_is_current() {

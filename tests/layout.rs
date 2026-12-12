@@ -88,7 +88,8 @@ fn default_is_left_sidebar_with_vertical_tabs() {
     assert!(l.bars(Edge::Top).is_empty());
     let left = l.bar(Edge::Left).unwrap();
     assert_eq!(left.mode, BarMode::Fixed);
-    assert_eq!(left.items.last(), Some(&Item::Tabs));
+    // the tab list, then the settings button at the bottom
+    assert_eq!(left.items[left.items.len() - 2..], [Item::Tabs, Item::Settings]);
     assert!(left.items.contains(&Item::Address));
 }
 
@@ -140,8 +141,10 @@ fn vertical_rows_group_buttons() {
             vec![Item::Back, Item::Forward, Item::Reload, Item::Spacer, Item::Extensions, Item::Downloads, Item::Menu],
             vec![Item::Address],
             vec![Item::Tabs],
+            vec![Item::Settings],
         ]
     );
+    assert!(!r[3].stretches());
     // "new tab" next to the list became its row under the divider
     assert!(r[2].tabs_plus);
     assert!(r[2].stretches());

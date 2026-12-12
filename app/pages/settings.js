@@ -219,6 +219,7 @@ $("welcome").onclick = () => { location.href = "welcome?from=settings"; };
 $("adblockRow").hidden = !/Mac/.test(navigator.platform);
 $("extensions").onclick = () => { location.href = "extensions"; };
 $("help").onclick = () => { location.href = "help"; };
+$("news").onclick = () => { location.href = "news"; };
 // back from Windows Settings: show whether it worked
 window.addEventListener("focus", () => send({ cmd: "settings_get" }));
 document.addEventListener("visibilitychange", () => { if (!document.hidden) send({ cmd: "settings_get" }); });

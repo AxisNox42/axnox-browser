@@ -44,7 +44,7 @@ impl Browser {
         let br = ui.global::<Bridge>();
         let data: Vec<crate::MenuData> = rows
             .iter()
-            .map(|r| crate::MenuData { label: r.label.as_str().into(), keys: r.keys.as_str().into(), gap: r.gap, off: !r.enabled })
+            .map(|r| crate::MenuData { label: r.label.as_str().into(), keys: r.keys.as_str().into(), gap: r.gap, off: !r.enabled, checked: r.checked })
             .collect();
         br.set_page_menu_gaps(rows.iter().filter(|r| r.gap).count() as i32);
         br.set_page_menu_rows(slint::ModelRc::new(slint::VecModel::from(data)));

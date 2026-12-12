@@ -69,6 +69,8 @@ pub struct Row {
     /// A line above this row.
     pub gap: bool,
     pub enabled: bool,
+    /// A switch that is on now (drawn with a check mark).
+    pub checked: bool,
 }
 
 /// The page's back / forward state.
@@ -89,6 +91,7 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("showAllControls", "컨트롤 보이기", ""),
     ("copyVideoFrame", "지금 장면 복사", ""),
     ("saveMediaAs", "저장", ""),
+    ("saveVideoFrameAs", "지금 장면 저장", ""),
     ("undo", "실행 취소", "Ctrl+Z"),
     ("redo", "다시 실행", "Ctrl+Y"),
     ("cut", "잘라내기", "Ctrl+X"),
@@ -191,7 +194,7 @@ impl Menu<'_> {
         if self.groups.is_empty() {
             self.groups.push(vec![]);
         }
-        let row = Row { cmd, label: label.into(), keys: keys(k, self.mac), gap: false, enabled };
+        let row = Row { cmd, label: label.into(), keys: keys(k, self.mac), gap: false, enabled, checked: false };
         self.groups.last_mut().unwrap().push(row);
     }
     /// The engine command `name`, if the engine offers it here.
@@ -199,12 +202,13 @@ impl Menu<'_> {
         let Some(it) = self.items.iter().find(|i| i.name == name && !self.used.contains(&i.id)) else { return false };
         let (_, label, k) = KNOWN.iter().find(|(n, ..)| *n == name).copied().unwrap_or((name, "", ""));
         let label = if label.is_empty() { clean(&it.label) } else { label.to_string() };
-        let label = match it.checked {
-            Some(true) => format!("✓ {label}"),
-            _ => label,
-        };
         self.used.push(it.id);
         self.add(PageCmd::Engine(it.id), label, k, it.enabled);
+        if it.checked == Some(true) {
+            if let Some(r) = self.groups.last_mut().and_then(|g| g.last_mut()) {
+                r.checked = true;
+            }
+        }
         true
     }
     fn finish(self) -> Vec<Row> {
@@ -220,9 +224,17 @@ impl Menu<'_> {
     }
 }
 
-/// The engine's own words, without its keyboard marks (`&Copy` → `Copy`).
+/// The engine's own words, without its keyboard marks (`&Copy` → `Copy`, `저장(&S)` → `저장`).
 fn clean(label: &str) -> String {
-    label.replace("&&", "\u{0}").replace('&', "").replace('\u{0}', "&")
+    let mut s = label.replace("&&", "\u{0}");
+    // Korean, Japanese, ... menus put the mark in brackets after the words
+    while let Some(i) = s.find("(&") {
+        match s[i..].char_indices().nth(3) {
+            Some((n, ')')) => s.replace_range(i..i + n + 1, ""),
+            _ => break,
+        }
+    }
+    s.replace('&', "").replace('\u{0}', "&").trim_end().to_string()
 }
 
 /// The rows of the menu, top to bottom. `engine_name`: the search engine (for "검색").
@@ -281,6 +293,7 @@ pub fn build(t: &Target, items: &[EngineItem], nav: Nav, engine_name: &str, mac:
             m.engine("loop");
             m.engine("showAllControls");
             m.engine("copyVideoFrame");
+            m.engine("saveVideoFrameAs");
             m.engine("saveMediaAs");
             if let Some(src) = web(&t.src) {
                 let what = if t.kind == Kind::Video { "동영상 주소 복사" } else { "소리 주소 복사" };

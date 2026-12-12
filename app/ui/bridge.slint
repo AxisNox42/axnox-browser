@@ -1,7 +1,7 @@
 // Everything the Rust side sets or listens to.
 
 // What a bar holds.
-export enum PartKind { tabs, address, back, forward, reload, new-tab, spacer, menu, downloads, extensions }
+export enum PartKind { tabs, address, back, forward, reload, new-tab, spacer, menu, downloads, extensions, settings }
 // `asleep`: the page is closed, only the tab is kept.
 export enum TabLook { live, frozen, asleep }
 export enum BarKind { fixed, collapsed, auto-hide }
@@ -18,6 +18,8 @@ export struct MenuData {
     gap: bool,
     // shown greyed out, can't be picked
     off: bool,
+    // a switch that is on (check mark)
+    checked: bool,
 }
 
 // A tab being dragged: the pointer and the tab list (window coordinates) and where the
@@ -184,6 +186,8 @@ export global Bridge {
     callback reload();
     callback stop();
     callback new-tab();
+    // the settings button
+    callback open-settings();
     callback close-tab(int);
     callback activate-tab(int);
     // the X of a split group's row: every pane's tab

@@ -77,6 +77,8 @@ pub enum Item {
     Downloads,
     /// The extensions button (shown only once one is installed).
     Extensions,
+    /// Opens Lepton's settings page.
+    Settings,
 }
 
 impl Item {
@@ -93,6 +95,7 @@ impl Item {
             "menu" => Item::Menu,
             "downloads" => Item::Downloads,
             "extensions" => Item::Extensions,
+            "settings" => Item::Settings,
             _ => return None,
         })
     }
@@ -132,6 +135,7 @@ impl Layout {
                     Item::Address,
                     Item::NewTab,
                     Item::Tabs,
+                    Item::Settings,
                 ],
             }],
             ..Layout::default()
@@ -146,7 +150,7 @@ impl Layout {
                 Bar {
                     size: 42,
                     mode: BarMode::Fixed,
-                    items: vec![Item::Back, Item::Forward, Item::Reload, Item::Address, Item::Extensions, Item::Downloads, Item::Menu],
+                    items: vec![Item::Back, Item::Forward, Item::Reload, Item::Address, Item::Extensions, Item::Downloads, Item::Settings, Item::Menu],
                 },
             ],
             ..Layout::default()
@@ -333,7 +337,7 @@ impl Row {
 }
 
 fn small(i: Item) -> bool {
-    matches!(i, Item::Back | Item::Forward | Item::Reload | Item::Panels | Item::Menu | Item::Downloads | Item::Extensions | Item::Spacer)
+    matches!(i, Item::Back | Item::Forward | Item::Reload | Item::Panels | Item::Menu | Item::Downloads | Item::Extensions | Item::Settings | Item::Spacer)
 }
 
 /// How a bar's parts are laid out. A horizontal bar is one row; `newtab` right after `tabs`

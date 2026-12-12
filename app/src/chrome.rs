@@ -27,6 +27,7 @@ fn part(i: Item) -> Option<PartKind> {
         Item::Menu => PartKind::Menu,
         Item::Downloads => PartKind::Downloads,
         Item::Extensions => PartKind::Extensions,
+        Item::Settings => PartKind::Settings,
     })
 }
 
@@ -107,7 +108,7 @@ pub fn set_animations(ui: &MainWindow, t: &ThemeCfg, on: bool) {
 }
 
 pub fn menu_model<C>(m: &[Entry<C>]) -> ModelRc<MenuData> {
-    let rows: Vec<MenuData> = m.iter().map(|e| MenuData { label: e.label.into(), keys: e.keys.as_str().into(), gap: e.gap, off: false }).collect();
+    let rows: Vec<MenuData> = m.iter().map(|e| MenuData { label: e.label.into(), keys: e.keys.as_str().into(), gap: e.gap, off: false, checked: false }).collect();
     ModelRc::new(VecModel::from(rows))
 }
 

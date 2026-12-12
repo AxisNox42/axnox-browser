@@ -12,6 +12,7 @@ component MenuRow inherits Rectangle {
     in property <bool> danger;
     in property <bool> off;
     in property <bool> selected;
+    in property <bool> checked;
     callback clicked();
     callback hovered();
     height: Metrics.menu-row;
@@ -36,6 +37,18 @@ component MenuRow inherits Rectangle {
             overflow: elide;
             color: off ? Theme.text3 : danger ? Theme.danger : Theme.text;
             font-size: Theme.font-size;
+        }
+        if checked: Path {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            commands: Icons.check;
+            stroke: Theme.text;
+            stroke-width: 2px;
+            stroke-line-cap: round;
+            fill: transparent;
         }
         Text {
             vertical-alignment: center;
@@ -732,6 +745,7 @@ export component MainWindow inherits Window {
                     label: m.label;
                     keys: m.keys;
                     off: m.off;
+                    checked: m.checked;
                     selected: Overlay.page-menu-sel == i;
                     hovered => { Overlay.page-menu-sel = i; }
                     clicked => { Bridge.page-menu-pick(i); }

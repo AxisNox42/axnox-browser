@@ -15,6 +15,7 @@ impl Browser {
             Cmd::TabSide => self.toggle_tab_side(),
             Cmd::Fullscreen => self.toggle_fullscreen(),
             Cmd::Help => self.open_internal(pages::HELP),
+            Cmd::News => self.open_internal(pages::NEWS),
             Cmd::Settings => self.open_settings(),
             Cmd::PackDir => platform::open_folder(lepton::pack::pack_dir()),
             Cmd::About => {

@@ -95,8 +95,9 @@ fn video_rows_and_checked_state() {
     let t = Target { kind: Kind::Video, src: Some("https://v.com/a.mp4".into()), ..Target::default() };
     let mut lp = item(1, "loop");
     lp.checked = Some(true);
-    let rows = build(&t, &[lp, item(2, "showAllControls"), item(3, "saveMediaAs"), item(4, "pictureInPicture")], Nav::default(), "", false);
-    assert_eq!(labels(&rows), ["PIP로 보기", "✓ 반복 재생", "컨트롤 보이기", "저장", "동영상 주소 복사"]);
+    let rows = build(&t, &[lp, item(2, "showAllControls"), item(5, "saveVideoFrameAs"), item(3, "saveMediaAs"), item(4, "pictureInPicture")], Nav::default(), "", false);
+    assert_eq!(labels(&rows), ["PIP로 보기", "반복 재생", "컨트롤 보이기", "지금 장면 저장", "저장", "동영상 주소 복사"]);
+    assert_eq!(rows.iter().map(|r| r.checked).collect::<Vec<_>>(), [false, true, false, false, false, false]);
 }
 
 #[test]
@@ -106,4 +107,13 @@ fn helpers() {
     assert_eq!(as_address("rust-lang.org"), Some("https://rust-lang.org/".into()));
     assert_eq!(as_address("hello world"), None);
     assert_eq!(as_address("hello"), None);
+}
+
+#[test]
+fn bracketed_keyboard_marks_are_dropped() {
+    let t = Target { kind: Kind::Page, page: "https://a.com".into(), ..Target::default() };
+    let mut ext = item(30, "other");
+    ext.label = "동영상 프레임을 다른 이름으로 저장(&F)…".into();
+    let rows = build(&t, &[ext], Nav::default(), "", false);
+    assert!(labels(&rows).iter().any(|l| l.ends_with("동영상 프레임을 다른 이름으로 저장…")), "{:?}", labels(&rows));
 }

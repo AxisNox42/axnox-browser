@@ -91,6 +91,8 @@ pub struct Settings {
     pub app_icon: String,
     /// The first-run setup page (`axnox://welcome`) was finished or skipped.
     pub welcome_done: bool,
+    /// The last version whose update news (`lepton://news`) was shown.
+    pub news_seen: String,
     /// Which built-in defaults this file has seen (old files: 0). See [`Settings::upgrade`].
     #[serde(default)]
     pub defaults_rev: u32,
@@ -118,6 +120,7 @@ impl Default for Settings {
             save_history: true,
             app_icon: APP_ICONS[0].into(),
             welcome_done: false,
+            news_seen: String::new(),
             defaults_rev: DEFAULTS_REV,
         }
     }
@@ -151,6 +154,12 @@ impl Settings {
         }
         self.defaults_rev = DEFAULTS_REV;
         true
+    }
+
+    /// Whether to open the update news at start: after an update to `version` that has news
+    /// (`has_news`). A new install sees the first-run page instead.
+    pub fn news_due(&self, version: &str, has_news: bool) -> bool {
+        self.welcome_done && has_news && self.news_seen != version
     }
 
     pub fn tabs_top(&self) -> bool {

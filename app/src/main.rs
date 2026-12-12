@@ -190,6 +190,7 @@ fn main() -> Result<(), slint::PlatformError> {
     br.on_reload(|| push(Ev::Reload));
     br.on_stop(|| push(Ev::Stop));
     br.on_new_tab(|| push(Ev::NewTab));
+    br.on_open_settings(|| push(Ev::Menu(lepton::menus::Cmd::Settings)));
     br.on_close_tab(|id| push(Ev::CloseTab(id as u64)));
     br.on_activate_tab(|id| push(Ev::ActivateTab(id as u64)));
     br.on_close_group(|id| push(Ev::CloseGroup(id as u64)));
@@ -337,6 +338,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let urls = a.urls.clone();
         let restore = settings.restore_session;
         let welcome = !settings.welcome_done && urls.is_empty();
+        let version = env!("CARGO_PKG_VERSION");
+        // after an update: what changed, once (a new install gets the first-run page instead)
+        let news = urls.is_empty() && settings.news_due(version, pages::has_news(version));
+        let news_mark = (welcome || news) && settings.news_seen != version;
         // links from other apps (the window exists, the event loop hasn't run yet)
         #[cfg(target_os = "macos")]
         default_browser::install_url_handler();
@@ -350,9 +355,17 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(w) = warn {
                 ui.set_notice(w.into());
             }
-            bm.restore(&session, restore, urls.is_empty() && !welcome);
+            bm.restore(&session, restore, urls.is_empty() && !welcome && !news);
             if welcome {
                 bm.open_tab(pages::WELCOME, false, true);
+            }
+            if news {
+                bm.open_tab(pages::NEWS, false, true);
+            }
+            if news_mark {
+                let mut s = bm.settings.clone();
+                s.news_seen = version.to_string();
+                bm.apply_settings(s);
             }
             for u in &urls {
                 bm.open_tab(u, false, true);

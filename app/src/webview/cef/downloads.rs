@@ -47,11 +47,17 @@ fn free_path(dir: &str, name: &str) -> String {
     let base = std::path::Path::new(dir);
     let p = base.join(name);
     if !p.exists() {
-        return p.to_string_lossy().into_owned();
+        return native(&p);
     }
     let stem = std::path::Path::new(name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = std::path::Path::new(name).extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    (1..1000).map(|i| base.join(format!("{stem} ({i}){ext}"))).find(|p| !p.exists()).unwrap_or(p).to_string_lossy().into_owned()
+    native(&(1..1000).map(|i| base.join(format!("{stem} ({i}){ext}"))).find(|p| !p.exists()).unwrap_or(p))
+}
+
+/// With Windows separators only: the engine fails a download to `C:/dir\name` (settings may
+/// keep the folder with `/`).
+fn native(p: &std::path::Path) -> String {
+    p.to_string_lossy().replace('/', "\\")
 }
 
 pub(crate) fn handler(tab: Rc<Cell<TabId>>) -> DownloadHandler {
@@ -64,6 +70,8 @@ fn state_of(item: &DownloadItem) -> (State, String) {
     } else if item.is_canceled() == 1 {
         (State::Cancelled, String::new())
     } else if item.is_interrupted() == 1 {
+        let code = *item.interrupt_reason().as_ref() as i32;
+        crate::log::line(&format!("download interrupted: reason {code}"));
         (State::Failed, "받기가 중단됨".into())
     } else if item.is_paused() == 1 {
         (State::Paused, String::new())

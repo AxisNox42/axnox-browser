@@ -1,21 +1,21 @@
 #!/bin/bash
-# macOS release build -> out/AxNox.Browser_<ver>_universal.app.tar.gz + .dmg (for Craft's -Mac).
+# macOS release build -> out/Lepton_<ver>_universal.app.tar.gz + .dmg (for Craft's -Mac).
 # Runs on a Mac (CI: .github/workflows/macos.yml). Universal binary (Apple silicon + Intel),
 # ad-hoc signed (no Developer ID: first open needs "Open Anyway" when not installed by Craft).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ver=$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml | head -1)
-name="AxNox Browser"
+name="Lepton"
 for t in aarch64-apple-darwin x86_64-apple-darwin; do
-  cargo build --release -p axnox-browser --target "$t"
+  cargo build --release -p lepton-app --target "$t"
 done
 python3 -I tools/notices.py || true
 
 app="target/mac/$name.app"
 rm -rf "target/mac"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-lipo -create -output "$app/Contents/MacOS/axnox-browser" \
-  target/aarch64-apple-darwin/release/axnox-browser target/x86_64-apple-darwin/release/axnox-browser
+lipo -create -output "$app/Contents/MacOS/lepton" \
+  target/aarch64-apple-darwin/release/lepton target/x86_64-apple-darwin/release/lepton
 [ -f target/release/THIRD-PARTY-NOTICES.txt ] && cp target/release/THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/" || true
 # ad blocking: the bundled uBlock Origin Lite rulesets as a WebKit content-blocker list
 if [ -f app/extensions/ubol/manifest.json ]; then
@@ -39,8 +39,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <dict>
   <key>CFBundleName</key><string>$name</string>
   <key>CFBundleDisplayName</key><string>$name</string>
+  <!-- kept from the AxNox Browser days: macOS remembers the default browser by this id -->
   <key>CFBundleIdentifier</key><string>com.axnox.browser</string>
-  <key>CFBundleExecutable</key><string>axnox-browser</string>
+  <key>CFBundleExecutable</key><string>lepton</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$ver</string>
@@ -72,8 +73,8 @@ codesign --force --deep -s - "$app"
 codesign -dv "$app" 2>&1 | head -3
 
 mkdir -p out
-tar -czf "out/AxNox.Browser_${ver}_universal.app.tar.gz" -C target/mac "$name.app"
+tar -czf "out/Lepton_${ver}_universal.app.tar.gz" -C target/mac "$name.app"
 dmg_src="target/mac/dmg"
 mkdir -p "$dmg_src" && cp -R "$app" "$dmg_src/" && ln -s /Applications "$dmg_src/Applications"
-hdiutil create -volname "$name" -srcfolder "$dmg_src" -ov -format UDZO "out/AxNox.Browser_${ver}_universal.dmg"
+hdiutil create -volname "$name" -srcfolder "$dmg_src" -ov -format UDZO "out/Lepton_${ver}_universal.dmg"
 ls -la out

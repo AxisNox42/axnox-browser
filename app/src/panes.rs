@@ -1,6 +1,6 @@
 //! Where the split panes of the shown group go in the page area (logical px).
-use axnox_browser::split::{dividers, pane_rects, Board, Divider, Rect, GAP};
-use axnox_browser::tabs::TabId;
+use lepton::split::{dividers, pane_rects, Board, Divider, Rect, GAP};
+use lepton::tabs::TabId;
 
 /// The panes on screen: the active tab's group, or the active tab filling `area`.
 pub fn place(board: &Board, active: TabId, area: Rect) -> Vec<(TabId, Rect)> {
@@ -28,7 +28,7 @@ pub fn holes_for(pane: Rect, holes: &[[f32; 4]]) -> Vec<[f32; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axnox_browser::split::{Side, SplitMode};
+    use lepton::split::{Side, SplitMode};
 
     const AREA: Rect = Rect { x: 0., y: 0., w: 1006., h: 600. };
 

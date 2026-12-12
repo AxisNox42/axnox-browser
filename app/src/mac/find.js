@@ -1,4 +1,4 @@
-// AxNox Browser (macOS): find in page. WKWebView has no find bar of its own; this one lives in
+// Lepton (macOS): find in page. WKWebView has no find bar of its own; this one lives in
 // a closed shadow root so the page's styles don't reach it. Cmd+F / menu open it, Enter and
 // Cmd+G go to the next match, Shift for the previous one, Esc closes.
 (() => {

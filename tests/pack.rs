@@ -1,6 +1,6 @@
-use axnox_browser::layout::Layout;
-use axnox_browser::pack::*;
-use axnox_browser::theme::{Rgb, Theme};
+use lepton::layout::Layout;
+use lepton::pack::*;
+use lepton::theme::{Rgb, Theme};
 use std::fs;
 
 #[test]

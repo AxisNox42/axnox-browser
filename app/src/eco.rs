@@ -1,7 +1,8 @@
 //! EcoQoS for renderer processes that draw nothing on screen.
 //!
 //! WebView2 lists each renderer process with the frames it hosts. A renderer that hosts the
-//! visible tab's main frame runs normally; every other renderer runs in efficiency mode.
+//! visible tab's main frame runs normally; every other renderer with a
+//! page runs in efficiency mode.
 //! Tabs of the same site can share a renderer, so this is decided per process, not per tab.
 use webview2_com::GetProcessExtendedInfosCompletedHandler;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -62,7 +63,8 @@ pub fn refresh(env: &ICoreWebView2Environment, visible: &[ICoreWebView2]) {
             if kind != COREWEBVIEW2_PROCESS_KIND_RENDERER {
                 continue;
             }
-            let shows_visible = visible_frames.iter().any(|&vf| hosts_frame(&info, vf));
+            // no frame at all: an extension at work in the background, which pages wait for
+            let shows_visible = !hosts_frame(&info, None) || visible_frames.iter().any(|&vf| hosts_frame(&info, Some(vf)));
             if set_eco(pid as u32, !shows_visible) {
                 changed.push((pid, !shows_visible));
             }
@@ -75,7 +77,8 @@ pub fn refresh(env: &ICoreWebView2Environment, visible: &[ICoreWebView2]) {
     }
 }
 
-fn hosts_frame(info: &ICoreWebView2ProcessExtendedInfo, frame: u32) -> bool {
+/// Is `frame` (None: any at all) in this process?
+fn hosts_frame(info: &ICoreWebView2ProcessExtendedInfo, frame: Option<u32>) -> bool {
     let Ok(frames) = (unsafe { info.AssociatedFrameInfos() }) else { return false };
     let Ok(it) = (unsafe { frames.GetIterator() }) else { return false };
     loop {
@@ -85,7 +88,7 @@ fn hosts_frame(info: &ICoreWebView2ProcessExtendedInfo, frame: u32) -> bool {
         }
         if let Ok(f) = unsafe { it.GetCurrent() }.and_then(|f| f.cast::<ICoreWebView2FrameInfo2>()) {
             let mut id = 0u32;
-            if unsafe { f.FrameId(&mut id) }.is_ok() && id == frame {
+            if unsafe { f.FrameId(&mut id) }.is_ok() && frame.is_none_or(|f| f == id) {
                 return true;
             }
         }

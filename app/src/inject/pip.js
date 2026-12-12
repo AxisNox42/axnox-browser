@@ -1,4 +1,4 @@
-// AxNox Browser picture-in-picture: the page's video fills the window it was moved into.
+// Lepton picture-in-picture: the page's video fills the window it was moved into.
 // Put in the page only when PIP starts (not on every page). `on()` tells the app whether a
 // video was found ("pip:found" / "pip:none"); the hover bar sends "pip:back", "pip:close",
 // "pip:drag".

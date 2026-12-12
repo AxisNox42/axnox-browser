@@ -1,13 +1,51 @@
-// Everything the Rust side sets or listens to. Item kinds: 0 tabs, 1 address, 2 back,
-// 3 forward, 4 reload, 5 newtab, 6 panels, 7 spacer, 8 menu, 9 downloads.
-// Tab state: 0 live, 1 frozen, 2 discarded.
+// Everything the Rust side sets or listens to.
+
+// What a bar holds.
+export enum PartKind { tabs, address, back, forward, reload, new-tab, spacer, menu, downloads, extensions }
+// `asleep`: the page is closed, only the tab is kept.
+export enum TabLook { live, frozen, asleep }
+export enum BarKind { fixed, collapsed, auto-hide }
+export enum BarEdge { top, bottom, left, right }
+// `missing`: done, but the file is gone.
+export enum DlLook { running, paused, done, failed, missing }
+// A command about one download, or (clear, open-dir, panel) the whole list.
+export enum DlCmd { open, folder, pause, resume, cancel, retry, remove, clear, open-dir, panel }
+
+// One row of a menu. `gap`: a line above it.
+export struct MenuData {
+    label: string,
+    keys: string,
+    gap: bool,
+    // shown greyed out, can't be picked
+    off: bool,
+}
+
+// A tab being dragged: the pointer and the tab list (window coordinates) and where the
+// list's sections are. Rust (core `drag`) decides where it lands.
+export struct DragData {
+    id: int,
+    x: length,
+    y: length,
+    // where the dragged item starts in the list's content
+    at: length,
+    list-x: length,
+    list-y: length,
+    list-w: length,
+    list-h: length,
+    vertical: bool,
+    step: length,
+    space-y: length,
+    divider-y: length,
+    divider-h: length,
+    temp-y: length,
+}
 
 export struct TabData {
     id: int,
     title: string,
     host: string,
     pinned: bool,
-    state: int,
+    state: TabLook,
     audible: bool,
     loading: bool,
     // site favicon; `has-icon` false shows the first-letter badge
@@ -26,15 +64,14 @@ export struct TabData {
 // One line of parts in a bar. `tabs-plus`: the tab strip draws "+" after its last tab.
 // `stretch`: the row takes the bar's spare length (tab list, spacer).
 export struct RowData {
-    items: [int],
+    items: [PartKind],
     tabs-plus: bool,
     stretch: bool,
 }
 
 export struct BarData {
     size: length,
-    // 0 fixed, 1 collapsed, 2 autohide
-    mode: int,
+    mode: BarKind,
     rows: [RowData],
     // holds the address box: an auto-hide bar stays out while typing
     has-address: bool,
@@ -51,15 +88,21 @@ export struct SuggestData {
     icon: image,
 }
 
-// One row of the downloads panel. state: 0 running, 1 paused, 2 done, 3 failed/cancelled,
-// 4 done but the file is gone. progress: 0..1, -1 when the size is unknown.
+// One row of the toolbar's extension list.
+export struct ExtData {
+    name: string,
+    has-icon: bool,
+    icon: image,
+}
+
+// One row of the downloads panel. progress: 0..1, -1 when the size is unknown.
 export struct DownloadData {
     id: int,
     name: string,
     badge: string,
     status: string,
     progress: float,
-    state: int,
+    state: DlLook,
 }
 
 // A split pane (page-area coordinates). The chrome draws its outline in the gap around it.
@@ -86,16 +129,10 @@ export global Bridge {
     in property <[DividerBox]> dividers;
     // divider index, where it starts now (page-area coordinates), mouse let go
     callback divider-moved(int, length, bool);
-    // tab id; "right", "down", "ungroup", "close-group"
-    callback tab-split(int, string);
-    // the page area in window coordinates (where a dragged tab can be dropped to split)
-    in property <length> page-x;
-    in property <length> page-y;
-    in property <length> page-w;
-    in property <length> page-h;
-    // a tab is dragged over the page at (x, y) page-area coordinates; (-1, -1): it left
-    callback tab-drag-over(int, length, length);
-    callback tab-drop-page(int, length, length);
+    // a tab is dragged; let go; given up
+    callback tab-drag(DragData);
+    callback tab-drop(DragData);
+    callback tab-drag-cancel();
     in property <[TabData]> tabs;
     in property <int> active-id: -1;
     // row of the active tab in `tabs` (-1: none), to scroll it into view
@@ -112,9 +149,23 @@ export global Bridge {
     in property <int> completion-from;
     in property <int> completion-to;
     in property <int> completion-seq;
-    in property <bool> compact;
+    in property <string> app-name;
+    // our own title bar: move (also double-click), minimize, maximize/restore, close, and
+    // resize from a window edge (1 left, 2 right, 3 top, 4 top-left, 5 top-right, 6 bottom,
+    // 7 bottom-left, 8 bottom-right)
+    callback win-drag();
+    callback win-min();
+    callback win-max();
+    callback win-close();
+    callback win-resize(int);
+    // the chosen built-in app icon (window and taskbar)
+    in property <image> app-icon;
+    in property <string> engine-name;
+    // rows of the main menu and of the open tab menu; `menu-gaps`: how many have a line above
+    in property <[MenuData]> menu-rows;
+    in property <int> menu-gaps;
+    in property <[MenuData]> tab-menu-rows;
     in property <string> version;
-    in property <bool> tabs-top;
     in-out property <bool> address-focused;
     in property <[DownloadData]> downloads;
     // running or paused downloads, and their overall progress (-1: unknown sizes only)
@@ -123,6 +174,11 @@ export global Bridge {
     // tabs saved in the Space (pinned) come first in `tabs`
     in property <int> pinned-count;
 
+    // extensions that are on; the button that lists them is there only if there are any
+    in property <[ExtData]> extensions;
+    // a row of that list (-1: manage them)
+    callback extension(int);
+
     callback back();
     callback forward();
     callback reload();
@@ -130,42 +186,54 @@ export global Bridge {
     callback new-tab();
     callback close-tab(int);
     callback activate-tab(int);
-    callback move-tab(int, int);
-    callback pin-tab(int, bool);
-    // tab id, index inside its section, section (true: the Space above the divider)
-    callback place-tab(int, int, bool);
-    // removes a tab for good (a Space tab's X only puts it to sleep)
-    callback remove-tab(int);
-    callback submit(string);
+    // the X of a split group's row: every pane's tab
+    callback close-group(int);
+    // "↓ 탭 정리": closes the one-time tabs
+    callback clear-temporary();
+    // a tab menu is about to open for such a tab: fills `tab-menu-rows` at once
+    callback tab-menu-opening(bool, bool, bool);
+    // tab id, row
+    callback tab-menu-pick(int, int);
+    // the right-click menu of a page: its rows, a pick (row), a key (↑ ↓ Enter), closed
+    in property <[MenuData]> page-menu-rows;
+    in property <int> page-menu-gaps;
+    callback page-menu-pick(int);
+    callback page-menu-key(string);
+    callback page-menu-closed();
+    // find in page (engines without a bar of their own): text, ↑/↓, closed
+    callback find-changed(string);
+    callback find-step(bool);
+    callback find-closed();
+    // a click on the address: the search bar with this page's address
+    callback edit-address();
     // the center search bar was accepted: text, and whether it opens a new tab
     callback command(string, bool);
     callback typing(string);
     callback address-focus(bool);
-    callback menu(string);
-    callback panels();
+    // row of the main menu
+    callback menu-pick(int);
+    callback open-notices();
     // An overlay drawn over the page area: Rust cuts a hole in the web view there.
     callback hole(string, bool, length, length, length, length);
     // The tab sidebar's edge was dropped at this width (logical px, density removed).
     // `floating`: it was the slide-in panel, not a bar in the layout.
     callback side-resized(length, bool);
-    // A downloads panel command for one entry (or 0): open, folder, pause, resume, cancel,
-    // retry, remove, clear, dir, panel.
-    callback download(string, int);
+    // A downloads panel command for one entry (or 0).
+    callback download(DlCmd, int);
 }
 
 // Where overlays open. Written by the part that opens them.
 export global Overlay {
-    in-out property <bool> sugg-open;
     // center search bar (new tab, Ctrl+L, click on the address): open, new-tab mode, text
     in-out property <bool> cmd-open;
+    // the tab panel comes out with the search bar until the pointer has been on it and left
+    // (on a blank new tab the bar stays open, and so would the panel)
+    in-out property <bool> cmd-peek;
     // compact mode: the floating tab panel starts out open until the pointer leaves it
     in-out property <bool> peek-tabs: true;
     in-out property <bool> cmd-new;
     in-out property <string> cmd-text;
     in-out property <int> sugg-index: -1;
-    in-out property <length> addr-x;
-    in-out property <length> addr-y;
-    in-out property <length> addr-w;
 
     in-out property <bool> menu-open;
     in-out property <bool> about-open;
@@ -177,13 +245,32 @@ export global Overlay {
     in-out property <length> dl-x;
     in-out property <length> dl-y;
 
+    // Extension list and popup: their right edge and top; the popup's size comes from its page.
+    in-out property <bool> ext-open;
+    in-out property <bool> ext-popup-open;
+    in-out property <length> ext-x;
+    in-out property <length> ext-y;
+    in-out property <length> ext-w: 320px;
+    in-out property <length> ext-h: 240px;
+
     in-out property <int> tab-menu-id: -1;
-    in-out property <bool> tab-menu-pinned;
-    in-out property <bool> tab-menu-grouped;
-    in-out property <bool> tab-menu-floating;
+
+    // the right-click menu of a page: where it was asked for, the row chosen with the keys
+    in-out property <bool> page-menu-open;
+    in-out property <length> page-menu-x;
+    in-out property <length> page-menu-y;
+    in-out property <int> page-menu-sel: -1;
+    // find bar: its right edge and top; "3/10" beside the text
+    in-out property <bool> find-open;
+    in-out property <length> find-x;
+    in-out property <length> find-y;
+    in-out property <string> find-text;
+    in-out property <string> find-count;
+    // bumped to put the keyboard back in the bar
+    in-out property <int> find-focus;
     in-out property <length> tab-menu-x;
     in-out property <length> tab-menu-y;
 
-    // Bumped by Rust to move keyboard focus to the address box.
-    in-out property <int> focus-address;
+    // a tab is being dragged: the slide-in tab panel stays out
+    in-out property <bool> tab-dragging;
 }

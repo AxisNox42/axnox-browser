@@ -1,4 +1,4 @@
-use axnox_browser::layout::*;
+use lepton::layout::*;
 
 #[test]
 fn empty_is_default() {
@@ -137,7 +137,7 @@ fn vertical_rows_group_buttons() {
     assert_eq!(
         items,
         vec![
-            vec![Item::Back, Item::Forward, Item::Reload, Item::Spacer, Item::Downloads, Item::Menu],
+            vec![Item::Back, Item::Forward, Item::Reload, Item::Spacer, Item::Extensions, Item::Downloads, Item::Menu],
             vec![Item::Address],
             vec![Item::Tabs],
         ]

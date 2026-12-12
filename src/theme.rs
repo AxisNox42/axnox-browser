@@ -34,6 +34,11 @@ pub struct Theme {
     pub radius: u32,
     pub font: String,
     pub density: f32,
+    /// Text size, side tab height, gap around the page (logical px), animation length (ms).
+    pub font_size: u32,
+    pub tab_height: u32,
+    pub gap: u32,
+    pub animation_ms: u32,
 }
 
 impl Theme {
@@ -54,6 +59,10 @@ impl Theme {
             radius: 8,
             font: "Segoe UI".into(),
             density: 1.0,
+            font_size: 13,
+            tab_height: 36,
+            gap: 6,
+            animation_ms: 150,
         }
     }
 }
@@ -96,10 +105,25 @@ pub fn parse_theme(json: &str) -> (Theme, Vec<String>) {
             continue;
         }
         match k.as_str() {
-            "radius" => match v.as_u64() {
-                Some(r) => t.radius = r.min(24) as u32,
-                None => warn.push("radius: 숫자여야 합니다".into()),
-            },
+            "radius" | "font-size" | "tab-height" | "gap" | "animation-ms" => {
+                let (slot, lo, hi) = match k.as_str() {
+                    "radius" => (&mut t.radius, 0, 24),
+                    "font-size" => (&mut t.font_size, 11, 18),
+                    "tab-height" => (&mut t.tab_height, 28, 52),
+                    "gap" => (&mut t.gap, 4, 16),
+                    _ => (&mut t.animation_ms, 0, 400),
+                };
+                match v.as_u64() {
+                    Some(n) => {
+                        let c = n.clamp(lo, hi);
+                        if c != n {
+                            warn.push(format!("{k}: {n}는 {lo}~{hi} 밖이라 {c}로 맞췄습니다"));
+                        }
+                        *slot = c as u32;
+                    }
+                    None => warn.push(format!("{k}: 숫자여야 합니다")),
+                }
+            }
             "font" => match v.as_str() {
                 Some(f) if !f.trim().is_empty() => t.font = f.trim().to_string(),
                 _ => warn.push("font: 글꼴 이름이어야 합니다".into()),

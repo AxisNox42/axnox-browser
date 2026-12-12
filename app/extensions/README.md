@@ -1,6 +1,6 @@
-# Bundled extensions
+# Blocking rules for macOS
 
-`ubol/` — uBlock Origin Lite (Chromium MV3 build), unpacked from the official release at
-https://github.com/uBlockOrigin/uBOL-home/releases . License: GPLv3 (`ubol/LICENSE.txt`);
-source: https://github.com/uBlockOrigin/uBOL-home . It is a separate program shipped alongside
-AxNox Browser and installed into the browser profile on first start.
+`ubol/` (not kept here) — uBlock Origin Lite (Chromium MV3 build), unpacked from the official release at
+https://github.com/uBlockOrigin/uBOL-home/releases . License: GPLv3. `tools/ubol-to-wk.py` makes the WebKit
+rules of the Mac version from it. On Windows nothing is bundled: extensions are added by the user
+(`axnox://extensions`).

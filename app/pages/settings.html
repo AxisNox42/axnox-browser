@@ -34,6 +34,11 @@
   .pick-list li:hover, .pick-list li.on { background: var(--s3); }
   input[type=number] { width: 80px; }
   input[type=text] { width: 100%; }
+  .icons { display: flex; gap: 8px; }
+  .icons button { display: grid; justify-items: center; gap: 4px; padding: 6px 6px 4px; border-radius: var(--r-m); border: 1px solid transparent; background: none; color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer; }
+  .icons button:hover { background: var(--s2); }
+  .icons button[aria-checked="true"] { border-color: var(--text); color: var(--text); background: var(--s2); }
+  .icons img { width: 40px; height: 40px; display: block; }
   .toggle{width:36px;height:20px;border-radius:20px;background:var(--s3);border:1px solid var(--border-strong);position:relative;transition:background .25s var(--ease);flex:none}
   .toggle::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--text-2);transition:transform .25s var(--ease),background .25s var(--ease)}
   .toggle.on{background:var(--text);border-color:var(--text)}
@@ -97,7 +102,9 @@
       </div>
       <div class="row"><div class="t">사이드바 너비<small>180~480px. 사이드바 가장자리를 끌어도 바뀝니다. 180보다 좁게 끌면 왼쪽 끝에 마우스를 댈 때만 나오는 떠 있는 패널이 됩니다</small></div>
         <input type="number" id="sideWidth" min="180" max="480" step="10"> px</div>
-      <div class="row"><div class="t">컴팩트 모드<small>막대를 숨기고, 창 가장자리에 마우스를 대면 밀려 나옵니다 (Ctrl+Alt+C)</small></div>
+      <div class="row"><div class="t">앱 아이콘<small>창·작업 표시줄·시작 메뉴·바탕 화면 바로 가기에 바로 적용됩니다. 바로 가기 속성 › 아이콘 변경에서도 같은 아이콘을 고를 수 있습니다</small></div>
+        <div class="icons" id="appIcon" role="radiogroup" aria-label="앱 아이콘"></div></div>
+      <div class="row"><div class="t">컴팩트 모드<small>막대를 숨기고, 창 가장자리에 마우스를 대면 밀려 나옵니다 (<span data-key="compact"></span>)</small></div>
         <button class="toggle" id="compact" aria-label="컴팩트 모드"></button></div>
     </div>
   </section>
@@ -144,8 +151,10 @@
         <input type="number" id="freeze" min="1" max="600"> 분 뒤</div>
       <div class="row"><div class="t">안 보는 탭 내리기<small>페이지를 닫고 제목·주소만 남깁니다. 누르면 다시 불러옵니다</small></div>
         <input type="number" id="discard" min="1" max="1440"> 분 뒤</div>
-      <div class="row"><div class="t">광고·추적 차단<small>uBlock Origin Lite 내장은 다음 버전에서 합니다. 지금은 켜도 아무 일도 하지 않습니다</small></div>
+      <div class="row" id="adblockRow"><div class="t">광고·추적 차단<small>내장된 차단 규칙을 씁니다</small></div>
         <button class="toggle" id="adblock" aria-label="광고·추적 차단"></button></div>
+      <div class="row"><div class="t">확장 프로그램<small>광고 차단(uBlock Origin Lite), 다크 모드 같은 기능을 더합니다</small></div>
+        <button class="btn sm" id="extensions">열기</button></div>
       <div class="row"><div class="t">애니메이션<small>떠 있는 탭 패널이 미끄러져 나오는 것 같은 짧은 움직임. 끄면 바로 나타납니다</small></div>
         <button class="toggle" id="animations" aria-label="애니메이션"></button></div>
     </div>
@@ -212,6 +221,7 @@
     </div>
   </section>
 </main>
+<script src="app.js"></script>
 <script src="settings.js"></script>
 </body>
 </html>

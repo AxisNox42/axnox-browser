@@ -42,12 +42,12 @@ pub fn when_window_ready(w: slint::Weak<crate::MainWindow>, f: impl FnOnce(Hwnd)
                 f(h)
             }
             None if left > 0 => {
-                slint::Timer::single_shot(std::time::Duration::from_millis(20), move || attempt(w, f, left - 1))
+                slint::Timer::single_shot(lepton::tuning::WINDOW_POLL, move || attempt(w, f, left - 1))
             }
             None => crate::log::line("native window never appeared"),
         }
     }
-    attempt(w, Box::new(f), 250);
+    attempt(w, Box::new(f), lepton::tuning::WINDOW_POLLS);
 }
 
 fn obj(h: isize) -> *mut AnyObject {

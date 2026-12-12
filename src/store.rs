@@ -1,9 +1,27 @@
-//! Where AxNox Browser keeps its files, settings and session, and safe JSON load/save.
+//! Where Lepton keeps its files, settings and session, and safe JSON load/save.
 use crate::omnibox::SearchEngine;
 use crate::tabs::Policy;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+/// Names inside the data folder.
+pub mod files {
+    pub const SETTINGS: &str = "settings.json";
+    pub const SESSION: &str = "session.json";
+    pub const DOWNLOADS: &str = "downloads.json";
+    pub const HISTORY: &str = "history.sqlite";
+    pub const FAVICONS: &str = "favicons";
+    pub const LOG: &str = "browser.log";
+    pub const ENGINE: &str = "WebView2";
+    pub const EXTENSIONS: &str = "extensions.json";
+    /// Unpacked extensions: `<id>/<version folder>`.
+    pub const EXTENSION_DIR: &str = "extensions";
+}
+
+/// The built-in layouts (`Settings::tab_layout`).
+pub const LAYOUT_SIDE: &str = "sidebar";
+pub const LAYOUT_TOP: &str = "top";
 
 /// `%APPDATA%` on Windows, `~/Library/Application Support` on macOS, `~/.config` elsewhere.
 pub fn config_root() -> Option<PathBuf> {
@@ -17,9 +35,24 @@ pub fn config_root() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
 }
 
-/// `%APPDATA%\AxNox Browser` — settings, session, history.
+/// `%APPDATA%\Lepton` — settings, session, history.
 pub fn data_dir() -> Option<PathBuf> {
-    config_root().map(|r| r.join("AxNox Browser"))
+    config_root().map(|r| r.join(crate::APP_NAME))
+}
+
+/// Moves a data folder from the old app name to the new one, once: only when the old one
+/// exists and the new one does not. Returns the folder to use: the new one, or the old one
+/// when it could not be moved (another copy of the old app still holds its files).
+pub fn move_old_dir(parent: &Path) -> PathBuf {
+    let new = parent.join(crate::APP_NAME);
+    let old = parent.join(crate::OLD_APP_NAME);
+    if new.exists() || !old.is_dir() {
+        return new;
+    }
+    match std::fs::rename(&old, &new) {
+        Ok(()) => new,
+        Err(_) => old,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -54,6 +87,8 @@ pub struct Settings {
     pub tracking: String,
     /// Keep visited pages for address suggestions.
     pub save_history: bool,
+    /// Built-in app icon: one of [`APP_ICONS`] (window, taskbar, shortcuts).
+    pub app_icon: String,
     /// The first-run setup page (`axnox://welcome`) was finished or skipped.
     pub welcome_done: bool,
     /// Which built-in defaults this file has seen (old files: 0). See [`Settings::upgrade`].
@@ -64,13 +99,13 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            search: SearchEngine::google(),
+            search: SearchEngine::default(),
             freeze_after_min: 2,
             discard_after_min: 30,
             adblock: true,
             animations: true,
             restore_session: false,
-            tab_layout: "sidebar".into(),
+            tab_layout: LAYOUT_SIDE.into(),
             compact: false,
             sidebar_width: None,
             download_dir: None,
@@ -81,10 +116,20 @@ impl Default for Settings {
             zoom: 100,
             tracking: "balanced".into(),
             save_history: true,
+            app_icon: APP_ICONS[0].into(),
             welcome_done: false,
             defaults_rev: DEFAULTS_REV,
         }
     }
+}
+
+/// Built-in app icons, in the order of the icon resources in the exe (Windows "Change Icon"
+/// index) and of the settings page. The first is the default.
+pub const APP_ICONS: [&str; 3] = ["paper", "dark", "light"];
+
+/// The icon index for a settings value (unknown values: the default).
+pub fn app_icon_index(name: &str) -> usize {
+    APP_ICONS.iter().position(|n| *n == name).unwrap_or(0)
 }
 
 /// Bumped when a built-in default changes in a way old settings files should follow.
@@ -106,6 +151,10 @@ impl Settings {
         }
         self.defaults_rev = DEFAULTS_REV;
         true
+    }
+
+    pub fn tabs_top(&self) -> bool {
+        self.tab_layout == LAYOUT_TOP
     }
 
     pub fn policy(&self) -> Policy {

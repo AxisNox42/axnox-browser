@@ -1,4 +1,4 @@
-use axnox_browser::tabs::*;
+use lepton::tabs::*;
 
 fn p() -> Policy {
     Policy { freeze_after_s: 300, discard_after_s: 1800 }
@@ -317,4 +317,14 @@ fn place_block_respects_space_divider() {
     t.place_block(&[v[4]], 99, false, &key);
     assert_eq!(order(&t), vec![v[3], v[0], v[1], v[2], v[4]]);
     assert!(!t.get(v[4]).unwrap().pinned);
+}
+
+#[test]
+fn kept_tab_stays_awake_until_its_popup_closes() {
+    let (mut t, a, _) = two();
+    t.set_kept(&[a], 0);
+    assert!(t.tick(9999, &p()).is_empty());
+    t.set_kept(&[], 10_000);
+    assert!(t.tick(10_299, &p()).is_empty());
+    assert_eq!(t.tick(10_300, &p()), vec![Action::Freeze(a)]);
 }

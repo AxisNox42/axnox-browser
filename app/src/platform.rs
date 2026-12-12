@@ -37,12 +37,12 @@ pub fn when_window_ready(w: slint::Weak<crate::MainWindow>, f: impl FnOnce(HWND)
         match main_hwnd(ui.window()) {
             Some(h) => f(h),
             None if left > 0 => {
-                slint::Timer::single_shot(std::time::Duration::from_millis(20), move || attempt(w, f, left - 1))
+                slint::Timer::single_shot(lepton::tuning::WINDOW_POLL, move || attempt(w, f, left - 1))
             }
             None => crate::log::line("native window never appeared"),
         }
     }
-    attempt(w, Box::new(f), 250);
+    attempt(w, Box::new(f), lepton::tuning::WINDOW_POLLS);
 }
 
 /// Restores a minimized window and puts it in front (allowed: the process that started us
@@ -90,7 +90,11 @@ pub fn open_file(path: &std::path::Path) {
 }
 
 /// Presses Ctrl+<key> for the focused window (used to open the page's own find bar).
+#[cfg_attr(feature = "cef", allow(dead_code))]
 pub fn send_ctrl_key(key: u8) {
+    if test_desktop().is_some() {
+        return; // real key presses would land in the user's app on their own desktop
+    }
     let ev = |vk: VIRTUAL_KEY, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() }, ..Default::default() } },
@@ -122,15 +126,24 @@ pub fn to_test_desktop(h: HWND, place: bool) {
     let Some(g) = test_desktop() else { return };
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        match CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL) {
-            Ok(m) => {
-                if let Err(e) = m.MoveWindowToDesktop(h, &g) {
+        // only once the window is surely off the user's desktop does it come back on screen
+        let moved = match CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL) {
+            Ok(m) => match m.MoveWindowToDesktop(h, &g) {
+                Ok(()) => !m.IsWindowOnCurrentVirtualDesktop(h).map(|b| b.as_bool()).unwrap_or(true),
+                Err(e) => {
                     crate::log::line(&format!("test desktop: {e}"));
+                    false
                 }
+            },
+            Err(e) => {
+                crate::log::line(&format!("test desktop: {e}"));
+                false
             }
-            Err(e) => crate::log::line(&format!("test desktop: {e}")),
+        };
+        if !moved {
+            crate::log::line("test desktop: still on the user's desktop, staying off screen");
         }
-        if place {
+        if place && moved {
             let _ = SetWindowPos(h, None, 40, 40, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }

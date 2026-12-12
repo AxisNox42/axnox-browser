@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Lepton Icons v3 — B 방향 (타일 없는 부유형)</title>
+<style>
+  body { margin: 0; font: 14px "Segoe UI", sans-serif; background: #fff; }
+  .panel { padding: 18px 24px; }
+  .dark { background: #202020; color: #ddd; }
+  .light { background: #f3f3f3; color: #222; }
+  .row { display: flex; align-items: center; gap: 22px; height: 116px; }
+  .header { height: 32px; font-size: 12px; opacity: 0.65; }
+  .label { width: 220px; flex-shrink: 0; }
+  .cell { display: flex; align-items: center; justify-content: center; width: 100px; }
+</style>
+</head>
+<body>
+<div class="panel dark" id="dark"></div>
+<div class="panel light" id="light"></div>
+<script>
+const icons = [
+  {
+    name: "B1 살구 바 + 테라코타 입자",
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><rect x="128" y="112" width="236" height="800" rx="118" fill="#f4b44e"/><circle cx="668" cy="596" r="196" fill="#e85c33"/><circle cx="788" cy="256" r="80" fill="#f4b44e"/></svg>`
+  },
+  {
+    name: "B2 Space 분할 바 + 살구 입자",
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><rect x="128" y="112" width="228" height="296" rx="114" fill="#e85c33"/><rect x="128" y="468" width="228" height="444" rx="114" fill="#52555e"/><circle cx="678" cy="512" r="218" fill="#f4b44e"/></svg>`
+  },
+  {
+    name: "B3 슬레이트 바 + 떠오르는 입자",
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><rect x="132" y="120" width="216" height="784" rx="108" fill="#52555e"/><circle cx="612" cy="660" r="196" fill="#f4b44e"/><circle cx="784" cy="292" r="102" fill="#e85c33"/></svg>`
+  },
+  {
+    name: "B4 사이드바 + 떠 있는 창 + 점",
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><rect x="112" y="128" width="220" height="768" rx="110" fill="#f4b44e"/><rect x="412" y="344" width="500" height="552" rx="148" fill="#52555e"/><circle cx="776" cy="200" r="108" fill="#e85c33"/></svg>`
+  },
+  {
+    name: "B5 둥근 아치 + 입자",
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path d="M 380 176 A 400 400 0 0 0 380 848" fill="none" stroke="#f4b44e" stroke-width="208" stroke-linecap="round"/><circle cx="688" cy="512" r="196" fill="#e85c33"/><circle cx="788" cy="224" r="76" fill="#52555e"/></svg>`
+  }
+];
+const sizes = [96, 48, 32, 24, 16];
+function render(containerId, title) {
+  const el = document.getElementById(containerId);
+  let html = `<div class="row header"><div class="label">${title}</div>${sizes.map(s => `<div class="cell">${s}px</div>`).join("")}</div>`;
+  for (const ic of icons) {
+    html += `<div class="row"><div class="label">${ic.name}</div>${sizes.map(s => `<div class="cell">${ic.svg.replace('<svg ', `<svg width="${s}" height="${s}" `)}</div>`).join("")}</div>`;
+  }
+  el.innerHTML = html;
+}
+render("dark", "Dark (#202020)");
+render("light", "Light (#f3f3f3)");
+</script>
+</body>
+</html>

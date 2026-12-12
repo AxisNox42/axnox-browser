@@ -1,11 +1,6 @@
 // First-run setup (axnox://welcome). Reads and writes the same settings as the Settings page
 // through the app (IPC); every choice is saved and applied right away.
-const ENGINES = [
-  ["Google", "https://www.google.com/search?q={q}", "google.com"],
-  ["Naver", "https://search.naver.com/search.naver?query={q}", "search.naver.com"],
-  ["DuckDuckGo", "https://duckduckgo.com/?q={q}", "duckduckgo.com"],
-  ["Bing", "https://www.bing.com/search?q={q}", "bing.com"],
-];
+const ENGINES = AXNOX.engines.map((e) => [e.name, e.template, e.host]);
 // [name, description, freeze minutes, discard minutes]
 const PRESETS = [
   ["아주 가볍게", "노트북·메모리가 적을 때. 기본값", 2, 30],
@@ -16,10 +11,10 @@ const STEPS = 6;
 // step 5: pictures of the real window (same files as axnox://help)
 const TOUR = [
   ["guide/tour-1.webp", "탭은 왼쪽 막대에", "탭 제목이 잘리지 않게 옆에 세로로 놓입니다. 위쪽 Space에는 늘 남겨 둘 탭, 아래에는 잠깐 보는 탭이 모입니다."],
-  ["guide/tour-2.webp", "검색은 가운데 검색바에서", "Ctrl+T나 + 새 탭을 누르면 창 가운데 검색바가 열립니다. 주소나 검색어를 적고 Enter."],
+  ["guide/tour-2.webp", "검색은 가운데 검색바에서", AXNOX.key("new-tab") + "나 + 새 탭을 누르면 창 가운데 검색바가 열립니다. 주소나 검색어를 적고 Enter."],
   ["guide/tour-3.webp", "자주 가는 곳은 Space로", "탭을 구분선 위 Space로 끌어 놓으면 다음에 켜도 그 자리에 있습니다. 처음 누를 때까지 불러오지 않아 가볍습니다."],
   ["guide/tour-4.webp", "두 페이지를 나란히", "탭을 페이지 가장자리로 끌거나, 탭을 오른쪽 클릭 › 오른쪽에 나란히. 가운데 경계선을 끌면 비율이 바뀝니다."],
-  ["guide/tour-5.webp", "컴팩트 모드로 넓게", "Ctrl+Alt+C로 막대를 숨깁니다. 창 왼쪽 끝에 마우스를 대면 탭 패널이 나옵니다."],
+  ["guide/tour-5.webp", "컴팩트 모드로 넓게", AXNOX.key("compact") + "로 막대를 숨깁니다. 창 왼쪽 끝에 마우스를 대면 탭 패널이 나옵니다."],
 ];
 let tourAt = 0;
 function showTour(i) {

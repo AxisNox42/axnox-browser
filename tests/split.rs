@@ -1,4 +1,4 @@
-use axnox_browser::split::*;
+use lepton::split::*;
 
 fn area() -> Rect {
     Rect { x: 0., y: 0., w: 1006., h: 600. }
@@ -308,7 +308,7 @@ fn replace_unfloats_new() {
 
 #[test]
 fn fit_float_keeps_min_size() {
-    use axnox_browser::split::fit_float;
+    use lepton::split::fit_float;
     let area = Rect { x: 0., y: 0., w: 1000., h: 600. };
     // fits: pushed inside
     assert_eq!(fit_float(Rect { x: 900., y: 0., w: 300., h: 200. }, area, 200., 120.), Rect { x: 700., y: 0., w: 300., h: 200. });

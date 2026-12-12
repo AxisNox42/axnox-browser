@@ -1,20 +1,30 @@
 #![windows_subsystem = "windows"]
-//! AxNox Browser: Slint chrome + system web view pages (WebView2 on Windows, WKWebView on macOS).
-#[cfg_attr(target_os = "macos", path = "mac/adblock.rs")]
+//! Lepton: Slint chrome + system web view pages (WebView2 on Windows, WKWebView on macOS).
+#[cfg(target_os = "macos")]
+#[path = "mac/adblock.rs"]
 mod adblock;
+mod app_icon;
 mod browser;
 mod chrome;
+mod clipboard;
 #[cfg_attr(target_os = "macos", path = "mac/default_browser.rs")]
 mod default_browser;
 #[cfg_attr(target_os = "macos", path = "mac/dropguide.rs")]
 mod dropguide;
 #[cfg_attr(target_os = "macos", path = "mac/eco.rs")]
+#[cfg_attr(all(windows, feature = "cef"), path = "cef/eco.rs")]
 mod eco;
 #[cfg_attr(target_os = "macos", path = "mac/float.rs")]
 mod float;
+mod frame;
 mod events;
+#[cfg_attr(target_os = "macos", path = "mac/extensions.rs")]
+#[cfg_attr(all(windows, feature = "cef"), path = "cef/extensions.rs")]
+mod extensions;
+mod fetch;
 mod log;
 #[cfg_attr(target_os = "macos", path = "mac/lean.rs")]
+#[cfg_attr(all(windows, feature = "cef"), path = "cef/lean.rs")]
 mod lean;
 mod pages;
 mod panes;
@@ -27,8 +37,12 @@ mod webview;
 
 slint::include_modules!();
 
-use axnox_browser::pack::{load_ui, pack_dir};
-use axnox_browser::store::{data_dir, load_json, load_session, Settings};
+use lepton::pack::{load_ui, pack_dir};
+use lepton::drag::TabList;
+use lepton::menus::{main_menu, tab_menu, TabState};
+use lepton::split::Rect;
+use lepton::tuning;
+use lepton::store::{files, load_json, load_session, Settings};
 use browser::{Browser, Options};
 use events::{push, Ev};
 use slint::ComponentHandle;
@@ -63,11 +77,17 @@ fn args() -> Args {
     a
 }
 
+/// `%LOCALAPPDATA%\Lepton` (the web engine's profile), moved from the old name once.
 fn local_data() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("AxNox Browser"))
+    std::env::var_os("LOCALAPPDATA").map(|p| lepton::store::move_old_dir(&PathBuf::from(p)))
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // the same exe runs the engine's helper processes (renderer, GPU, …): those stop here
+    #[cfg(all(windows, feature = "cef"))]
+    if let Some(code) = webview::subprocess() {
+        std::process::exit(code);
+    }
     // the installer registers / unregisters the app as a browser with these
     match std::env::args().nth(1).as_deref() {
         Some("--register") => {
@@ -91,7 +111,14 @@ fn main() -> Result<(), slint::PlatformError> {
         .with_winit_window_attributes_hook(move |a| {
             // Slint's min-width/height alone does not stop the window from being resized
             // smaller; winit's minimum does (WM_GETMINMAXINFO)
-            let a = a.with_min_inner_size(slint::winit_030::winit::dpi::LogicalSize::new(480.0, 440.0));
+            let a = a.with_min_inner_size(slint::winit_030::winit::dpi::LogicalSize::new(tuning::WINDOW_MIN.0, tuning::WINDOW_MIN.1));
+            // Windows: our own title bar (frame.rs); without the system one from the start,
+            // with the system shadow kept
+            #[cfg(windows)]
+            let a = {
+                use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
+                a.with_decorations(false).with_undecorated_shadow(true)
+            };
             // macOS: dark title bar to go with the dark chrome
             #[cfg(target_os = "macos")]
             let a = a.with_theme(Some(slint::winit_030::winit::window::Theme::Dark));
@@ -104,18 +131,26 @@ fn main() -> Result<(), slint::PlatformError> {
         })
         .select()?;
 
-    let data = a.data_dir.clone().or_else(data_dir).unwrap_or_else(|| PathBuf::from("."));
+    // %APPDATA%\Lepton; the first start after the rename moves %APPDATA%\AxNox Browser here
+    let data = a
+        .data_dir
+        .clone()
+        .or_else(|| lepton::store::config_root().map(|r| lepton::store::move_old_dir(&r)))
+        .unwrap_or_else(|| PathBuf::from("."));
     // already running on this data folder: hand the links over and stop here
     if single::hand_off(&data, &a.urls) {
         return Ok(());
     }
     let web_data = match &a.data_dir {
-        Some(d) => d.join("WebView2"),
-        None => local_data().map(|d| d.join("WebView2")).unwrap_or_else(|| data.join("WebView2")),
+        Some(d) => d.join(files::ENGINE),
+        None => local_data().map(|d| d.join(files::ENGINE)).unwrap_or_else(|| data.join(files::ENGINE)),
     };
-    let (mut settings, settings_warn): (Settings, _) = load_json(&data.join("settings.json"));
-    if settings.upgrade() && data.join("settings.json").exists() {
-        let _ = axnox_browser::store::save_json(&data.join("settings.json"), &settings);
+    // CEF keeps its own profile next to WebView2's (the two can't share one)
+    #[cfg(all(windows, feature = "cef"))]
+    let web_data = web_data.with_file_name("CEF");
+    let (mut settings, settings_warn): (Settings, _) = load_json(&data.join(files::SETTINGS));
+    if settings.upgrade() && data.join(files::SETTINGS).exists() {
+        let _ = lepton::store::save_json(&data.join(files::SETTINGS), &settings);
     }
     let ui_cfg = load_ui(a.ui_dir.clone().or_else(pack_dir).as_deref(), std::env::var_os("AXNOX_UI_SAFE").is_some());
     PACK_WARNINGS.with(|w| *w.borrow_mut() = ui_cfg.warnings.clone());
@@ -128,7 +163,7 @@ fn main() -> Result<(), slint::PlatformError> {
         &ui,
         &browser::window_layout(pack_layout.as_ref(), &settings),
         settings.compact,
-        settings.tab_layout == "top",
+        settings.tabs_top(),
     );
     let mut notices: Vec<String> = settings_warn.into_iter().collect();
     if !ui_cfg.warnings.is_empty() {
@@ -138,6 +173,17 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Chrome → queue
     let br = ui.global::<Bridge>();
+    frame::connect(&ui);
+    br.set_app_name(lepton::APP_NAME.into());
+    app_icon::select(&settings.app_icon);
+    br.set_app_icon(app_icon::image());
+    app_icon::use_shell(a.data_dir.is_none());
+    if a.data_dir.is_none() {
+        // shortcuts: the chosen icon (an update reinstalls them with the default one), and the
+        // ones to the old AxNox Browser exe moved here
+        app_icon::apply_to_shell(app_icon::current());
+    }
+    br.set_engine_name(webview::ENGINE_NAME.into());
     br.set_version(env!("CARGO_PKG_VERSION").into());
     br.on_back(|| push(Ev::Back));
     br.on_forward(|| push(Ev::Forward));
@@ -146,27 +192,55 @@ fn main() -> Result<(), slint::PlatformError> {
     br.on_new_tab(|| push(Ev::NewTab));
     br.on_close_tab(|id| push(Ev::CloseTab(id as u64)));
     br.on_activate_tab(|id| push(Ev::ActivateTab(id as u64)));
-    br.on_move_tab(|id, i| push(Ev::MoveTab(id as u64, i.max(0) as usize)));
-    br.on_pin_tab(|id, on| push(Ev::PinTab(id as u64, on)));
-    br.on_place_tab(|id, i, pinned| push(Ev::PlaceTab(id as u64, i.max(0) as usize, pinned)));
-    br.on_remove_tab(|id| push(Ev::RemoveTab(id as u64)));
-    br.on_submit(|t| push(Ev::Submit(t.to_string())));
+    br.on_close_group(|id| push(Ev::CloseGroup(id as u64)));
+    br.on_clear_temporary(|| push(Ev::ClearTemporary));
+    br.on_tab_drag(|d| push(Ev::TabDrag(tab_drag(d))));
+    br.on_tab_drop(|d| push(Ev::TabDrop(tab_drag(d))));
+    br.on_tab_drag_cancel(|| push(Ev::TabDragCancel));
+    br.on_edit_address(|| push(Ev::EditAddress));
+    // the menu a tab was right-clicked for, as drawn: a pick only tells the row
+    let open_menu = Rc::new(RefCell::new(vec![]));
+    {
+        let (m, w) = (open_menu.clone(), ui.as_weak());
+        br.on_tab_menu_opening(move |saved, grouped, floating| {
+            let entries = tab_menu(TabState { saved, grouped, floating }, chrome::MAC);
+            if let Some(ui) = w.upgrade() {
+                ui.global::<Bridge>().set_tab_menu_rows(chrome::menu_model(&entries));
+            }
+            *m.borrow_mut() = entries.iter().map(|e| e.cmd).collect();
+        });
+    }
+    br.on_tab_menu_pick(move |id, row| {
+        if let Some(&cmd) = open_menu.borrow().get(row.max(0) as usize) {
+            push(Ev::TabMenu(id as u64, cmd));
+        }
+    });
+    br.on_page_menu_pick(|row| push(Ev::PageMenuPick(row.max(0) as usize)));
+    br.on_page_menu_key(|k| push(Ev::PageMenuKey(k.to_string())));
+    br.on_page_menu_closed(|| push(Ev::PageMenuClosed));
+    br.on_find_changed(|t| push(Ev::FindText(t.to_string())));
+    br.on_find_step(|forward| push(Ev::FindStep(forward)));
+    br.on_find_closed(|| push(Ev::FindClosed));
     br.on_command(|t, new| push(Ev::Command(t.to_string(), new)));
     br.on_typing(|t| push(Ev::Typing(t.to_string())));
     br.on_address_focus(|on| push(Ev::AddressFocus(on)));
-    br.on_menu(|c| push(Ev::Menu(c.to_string())));
-    br.on_panels(|| {});
+    br.on_menu_pick(|row| {
+        // rows are the same commands whatever the state (only labels change)
+        if let Some(e) = main_menu(false, false, chrome::MAC).get(row.max(0) as usize) {
+            push(Ev::Menu(e.cmd));
+        }
+    });
+    br.on_open_notices(|| push(Ev::OpenNotices));
     br.on_hole(|name, on, x, y, w, h| push(Ev::Hole(name.to_string(), on.then_some([x, y, w, h]))));
     br.on_side_resized(|w, floating| push(Ev::SideResized(w, floating)));
     br.on_divider_moved(|i, pos, done| push(Ev::Divider(i.max(0) as usize, pos, done)));
-    br.on_tab_drag_over(|id, x, y| push(Ev::TabDragOver(id as u64, x, y)));
-    br.on_tab_drop_page(|id, x, y| push(Ev::TabDropPage(id as u64, x, y)));
-    br.on_tab_split(|id, cmd| push(Ev::TabSplit(id as u64, cmd.to_string())));
-    br.on_download(|cmd, id| push(Ev::DlCmd(cmd.to_string(), id.max(0) as u64)));
+    br.on_download(|cmd, id| push(Ev::DlCmd(cmd, id.max(0) as u64)));
+    br.on_extension(|row| push(Ev::ExtPick(row)));
     ui.on_content_changed(|| push(Ev::ContentChanged));
     ui.on_dismiss_notice(|| push(Ev::DismissNotice));
 
     ui.show()?;
+    frame::shown(&ui);
     {
         // minimize / restore: Windows sends a resize either way; ask the window which it is
         use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
@@ -183,6 +257,15 @@ fn main() -> Result<(), slint::PlatformError> {
             if matches!(ev, WindowEvent::Moved(_)) {
                 push(Ev::MainMoved);
             }
+            // the title bar's maximize / restore button
+            if matches!(ev, WindowEvent::Resized(_)) {
+                if let Some(ui) = w.upgrade() {
+                    let m = ui.window().is_maximized();
+                    if ui.get_win_maximized() != m {
+                        ui.set_win_maximized(m);
+                    }
+                }
+            }
             // Shortcuts pressed while the keyboard is in the browser's own chrome (the center
             // search bar, a new tab, after a click on the tab list). Inside a page they come
             // from the web engine instead.
@@ -193,11 +276,13 @@ fn main() -> Result<(), slint::PlatformError> {
                     if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
                         if let Some(ui) = w.upgrade() {
                             let ov = ui.global::<Overlay>();
-                            if ov.get_menu_open() || ov.get_tab_menu_id() >= 0 || ov.get_about_open() || ov.get_dl_open() {
+                            if ov.get_menu_open() || ov.get_tab_menu_id() >= 0 || ov.get_about_open() || ov.get_dl_open() || ov.get_ext_open() || ov.get_ext_popup_open() {
                                 ov.set_menu_open(false);
                                 ov.set_tab_menu_id(-1);
                                 ov.set_about_open(false);
                                 ov.set_dl_open(false);
+                                ov.set_ext_open(false);
+                                ov.set_ext_popup_open(false);
                                 return EventResult::PreventDefault;
                             }
                         }
@@ -214,6 +299,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     let ov = ui.global::<Overlay>();
                     ov.set_menu_open(false);
                     ov.set_tab_menu_id(-1);
+                    ov.set_page_menu_open(false);
                 }
             }
             if matches!(ev, WindowEvent::Resized(_) | WindowEvent::Occluded(_)) {
@@ -225,20 +311,22 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    #[cfg(all(windows, feature = "cef"))]
+    webview::preload_extensions(&data);
     let engine = webview::Engine::new(web_data);
     let b = Rc::new(RefCell::new(Browser::new(
         &ui,
         engine,
-        Options { data: data.clone(), settings: settings.clone(), policy_scale: a.policy_scale, pack_layout },
+        Options { data: data.clone(), settings: settings.clone(), policy_scale: a.policy_scale, pack_layout, theme: ui_cfg.theme.clone() },
     )));
     {
         let b2 = b.clone();
         events::set_handler(move |ev| match b2.try_borrow_mut() {
             Ok(mut b) => {
                 b.handle(ev);
-                true
+                Ok(())
             }
-            Err(_) => false,
+            Err(_) => Err(ev),
         });
     }
     // The native window is reachable only once the event loop runs.
@@ -258,7 +346,7 @@ fn main() -> Result<(), slint::PlatformError> {
             platform::style_title_bar(h, (bg.0, bg.1, bg.2));
             single::listen(&data, |urls| push(Ev::Remote(urls)));
             let mut bm = b2.borrow_mut();
-            let (session, warn) = load_session(&data.join("session.json"));
+            let (session, warn) = load_session(&data.join(files::SESSION));
             if let Some(w) = warn {
                 ui.set_notice(w.into());
             }
@@ -269,6 +357,7 @@ fn main() -> Result<(), slint::PlatformError> {
             for u in &urls {
                 bm.open_tab(u, false, true);
             }
+            push(Ev::Flush);
         });
     }
 
@@ -286,7 +375,27 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     slint::run_event_loop()?;
     b.borrow_mut().shutdown();
+    #[cfg(all(windows, feature = "cef"))]
+    webview::finish();
     Ok(())
+}
+
+fn tab_drag(d: DragData) -> events::TabDrag {
+    events::TabDrag {
+        id: d.id as u64,
+        list: TabList {
+            area: Rect { x: d.list_x, y: d.list_y, w: d.list_w, h: d.list_h },
+            vertical: d.vertical,
+            step: d.step,
+            space_y: d.space_y,
+            divider_y: d.divider_y,
+            divider_h: d.divider_h,
+            temp_y: d.temp_y,
+        },
+        x: d.x,
+        y: d.y,
+        at: d.at,
+    }
 }
 
 /// The Windows virtual-key code of a key the shortcuts use (letters, digits, Tab, F6, comma,

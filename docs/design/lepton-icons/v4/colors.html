@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Lepton Icons v4 — 컬러 팔레트 비교</title>
+<style>
+  body { margin: 0; font: 14px "Segoe UI", sans-serif; background: #fff; }
+  .panel { padding: 18px 24px; }
+  .dark { background: #202020; color: #ddd; }
+  .light { background: #f3f3f3; color: #222; }
+  .row { display: flex; align-items: center; gap: 22px; height: 96px; }
+  .header { height: 30px; font-size: 12px; opacity: 0.65; }
+  .label { width: 250px; flex-shrink: 0; }
+  .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 4px; border: 1px solid rgba(128,128,128,.3); }
+  .cell { display: flex; align-items: center; justify-content: center; gap: 14px; width: 150px; }
+</style>
+</head>
+<body>
+<div class="panel dark" id="dark"></div>
+<div class="panel light" id="light"></div>
+<script>
+const palettes = [
+  { name: "C1 시그니처 살구 + 웜 차콜", a: "#e8be7a", b: "#4c4f58" },
+  { name: "C2 세이지 민트 + 딥 파인", a: "#4ec49c", b: "#215c4b" },
+  { name: "C3 웜 샌드 + 먹회색", a: "#d8cbb6", b: "#4f4d49" },
+  { name: "C4 뮤트 살구 + 로즈 클레이", a: "#e6c185", b: "#bf6652" },
+  { name: "C5 시그니처 살구 + 딥 틸그린", a: "#ecc27b", b: "#2b6158" }
+];
+
+const shapes = [
+  (a, b) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path d="M 488 104 C 668 232 764 436 742 664 C 646 616 544 592 436 598 C 464 436 476 268 488 104 Z" fill="${a}"/><path d="M 432 232 C 304 374 224 556 184 748 C 362 678 588 672 848 764 C 760 858 632 912 486 912 C 334 912 204 852 128 764 C 156 542 260 356 432 232 Z" fill="${b}"/></svg>`,
+  (a, b) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path d="M 520 96 C 636 96 734 152 792 238 C 708 214 610 232 536 306 C 436 406 392 528 364 664 C 282 612 204 548 164 468 C 118 376 154 252 246 184 C 324 126 420 96 520 96 Z" fill="${a}"/><path d="M 504 928 C 388 928 290 872 232 786 C 316 810 414 792 488 718 C 588 618 632 496 660 360 C 742 412 820 476 860 556 C 906 648 870 772 778 840 C 700 898 604 928 504 928 Z" fill="${b}"/></svg>`,
+  (a, b) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path d="M 148 892 C 134 880 134 858 148 844 L 222 770 C 216 574 294 384 440 246 C 504 186 580 144 662 122 L 604 236 L 722 112 C 776 106 828 112 874 128 C 888 134 892 152 880 164 C 668 344 452 560 198 892 C 184 908 162 906 148 892 Z" fill="${a}"/><path d="M 896 184 C 906 196 906 218 898 242 C 866 436 776 608 632 732 C 538 812 420 854 292 852 C 272 852 264 828 278 814 C 496 582 696 374 874 186 C 882 178 890 178 896 184 Z" fill="${b}"/></svg>`
+];
+
+function render(containerId, title) {
+  const el = document.getElementById(containerId);
+  let html = `<div class="row header"><div class="label">${title}</div><div class="cell">S1 돛 (64 / 24px)</div><div class="cell">S3 조리개 (64 / 24px)</div><div class="cell">S4 깃털 (64 / 24px)</div></div>`;
+  for (const p of palettes) {
+    const swatches = `<span class="swatch" style="background:${p.a}"></span><span class="swatch" style="background:${p.b}"></span>`;
+    html += `<div class="row"><div class="label">${swatches} ${p.name}</div>${shapes.map(fn => {
+      const s = fn(p.a, p.b);
+      return `<div class="cell">${s.replace('<svg ', '<svg width="64" height="64" ')}${s.replace('<svg ', '<svg width="24" height="24" ')}</div>`;
+    }).join("")}</div>`;
+  }
+  el.innerHTML = html;
+}
+render("dark", "Dark (#202020)");
+render("light", "Light (#f3f3f3)");
+</script>
+</body>
+</html>

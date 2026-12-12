@@ -2,19 +2,13 @@
 //! to the app (started / progress / state), keeps the operations for pause, resume and
 //! cancel, and the Windows dialogs for picking where files go.
 use crate::events::{push, DlEv, Ev};
-use axnox_browser::downloads::State;
-use axnox_browser::tabs::TabId;
+use lepton::downloads::State;
+use lepton::tabs::TabId;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::core::{Interface, BOOL, HSTRING, PWSTR};
-use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
-use windows::Win32::UI::Shell::{
-    FileOpenDialog, FileSaveDialog, FOLDERID_Downloads, IFileOpenDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName,
-    SHGetKnownFolderPath, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PICKFOLDERS, KF_FLAG_DEFAULT, SIGDN_FILESYSPATH,
-};
 
 thread_local! {
     static NEXT: Cell<u64> = const { Cell::new(1) };
@@ -23,6 +17,89 @@ thread_local! {
     static OPS: RefCell<HashMap<u64, ICoreWebView2DownloadOperation>> = RefCell::new(HashMap::new());
     /// Downloads waiting for the save dialog: their start event is held with a deferral.
     static WAITING: RefCell<HashMap<u64, (ICoreWebView2DownloadStartingEventArgs, ICoreWebView2Deferral)>> = RefCell::new(HashMap::new());
+    /// Running downloads, checked by `WATCHDOG`: (bytes last seen, when they last changed,
+    /// whether the engine retried it). A download a new window started loses its events when
+    /// the engine closes that window, so progress is also read here.
+    static WATCHED: RefCell<HashMap<u64, (u64, std::time::Instant, bool)>> = RefCell::new(HashMap::new());
+    static WATCHDOG: slint::Timer = slint::Timer::default();
+}
+
+/// Checks running downloads: reports progress and the real state, and gives up on a retried one
+/// that hangs with no byte for `DOWNLOAD_STALL` (it stays in the list as failed, "retry" starts over).
+fn check_downloads() {
+    use lepton::tuning::DOWNLOAD_STALL;
+    let ids: Vec<u64> = WATCHED.with(|r| r.borrow().keys().copied().collect());
+    for id in ids {
+        let Some(op) = OPS.with(|o| o.borrow().get(&id).cloned()) else {
+            WATCHED.with(|r| r.borrow_mut().remove(&id));
+            continue;
+        };
+        let (state, reason) = unsafe { state_of(&op) };
+        let (received, total) = unsafe { bytes(&op) };
+        if state != State::Running {
+            WATCHED.with(|r| r.borrow_mut().remove(&id));
+            let mut p = PWSTR::null();
+            let _ = unsafe { op.ResultFilePath(&mut p) };
+            push(Ev::Dl(DlEv::State { id, state, reason, path: take(p), received, total }));
+            continue;
+        }
+        let (moved, stalled) = WATCHED.with(|r| {
+            let mut r = r.borrow_mut();
+            let e = r.entry(id).or_insert((received, std::time::Instant::now(), false));
+            let moved = e.0 != received;
+            if moved {
+                e.0 = received;
+                e.1 = std::time::Instant::now();
+            }
+            (moved, e.2 && e.1.elapsed() >= DOWNLOAD_STALL)
+        });
+        if moved {
+            push(Ev::Dl(DlEv::Progress { id, received, total }));
+        } else if let Some(len) = finished_file(&op, total) {
+            // the operation went quiet (its window was closed by the engine) but the
+            // file is there in full: it is done
+            WATCHED.with(|r| r.borrow_mut().remove(&id));
+            OPS.with(|o| o.borrow_mut().remove(&id));
+            let mut p = PWSTR::null();
+            let _ = unsafe { op.ResultFilePath(&mut p) };
+            push(Ev::Dl(DlEv::State { id, state: State::Done, reason: String::new(), path: take(p), received: len, total: total.or(Some(len)) }));
+            continue;
+        }
+        if stalled {
+            WATCHED.with(|r| r.borrow_mut().remove(&id));
+            // drop it first so its "cancelled" event no longer speaks for the list entry
+            OPS.with(|o| o.borrow_mut().remove(&id));
+            let _ = unsafe { op.Cancel() };
+            push(Ev::Dl(DlEv::State { id, state: State::Failed, reason: "연결이 끊겨 멈춤".into(), path: String::new(), received, total }));
+        }
+    }
+    if WATCHED.with(|r| r.borrow().is_empty()) {
+        WATCHDOG.with(|t| t.stop());
+    }
+}
+
+/// The size of the result file when it is there in full. While a download runs the engine
+/// writes to a `.crdownload` file and only gives it the final name at the end.
+fn finished_file(op: &ICoreWebView2DownloadOperation, total: Option<u64>) -> Option<u64> {
+    let mut p = PWSTR::null();
+    let _ = unsafe { op.ResultFilePath(&mut p) };
+    let path = take(p);
+    let len = std::fs::metadata(&path).ok().filter(|m| m.is_file())?.len();
+    (total.is_none_or(|t| t == len) && len > 0).then_some(len)
+}
+
+/// Starts checking download `id` (`retried`: the engine announced it again).
+fn watch_poll(id: u64, received: u64, retried: bool) {
+    WATCHED.with(|r| {
+        let mut r = r.borrow_mut();
+        let e = r.entry(id).or_insert((received, std::time::Instant::now(), retried));
+        e.2 |= retried;
+    });
+    WATCHDOG.with(|t| {
+        if !t.running() {
+            t.start(slint::TimerMode::Repeated, lepton::tuning::DOWNLOAD_POLL, check_downloads);
+        }
+    });
 }
 
 /// New downloads get ids from here on (after the ones in the saved list).
@@ -34,19 +111,12 @@ pub fn set_ask(on: bool) {
     ASK.with(|a| a.set(on));
 }
 
+pub use super::dialogs::*;
+
 fn take(p: PWSTR) -> String {
     CoTaskMemPWSTR::from(p).to_string()
 }
 
-/// The Windows Downloads folder.
-pub fn system_folder() -> Option<String> {
-    unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
-        let s = p.to_string().ok();
-        CoTaskMemFree(Some(p.0 as *const _));
-        s
-    }
-}
 
 /// Where the profile saves downloads (None: the Windows Downloads folder).
 pub fn set_folder(wv: &ICoreWebView2, dir: Option<&str>) {
@@ -118,58 +188,107 @@ unsafe fn state_of(op: &ICoreWebView2DownloadOperation) -> (State, String) {
     }
 }
 
+/// Whether `op` downloads `url` into `path` (a retry the engine announced as a new operation).
+unsafe fn same_file(op: &ICoreWebView2DownloadOperation, url: &str, path: &str) -> bool {
+    let mut p = PWSTR::null();
+    let _ = op.Uri(&mut p);
+    let u = take(p);
+    let mut p = PWSTR::null();
+    let _ = op.ResultFilePath(&mut p);
+    let f = take(p);
+    !url.is_empty() && u == url && f.eq_ignore_ascii_case(path)
+}
+
+/// Reports progress and state changes of `op` as download `id`.
+unsafe fn watch(op: &ICoreWebView2DownloadOperation, id: u64) -> windows::core::Result<()> {
+    let mut t = Default::default();
+    op.add_BytesReceivedChanged(
+        &BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
+            if let Some(op) = op {
+                let (received, total) = bytes(&op);
+                push(Ev::Dl(DlEv::Progress { id, received, total }));
+            }
+            Ok(())
+        })),
+        &mut t,
+    )?;
+    op.add_StateChanged(
+        &StateChangedEventHandler::create(Box::new(move |op, _| {
+            if let Some(op) = op {
+                // a replaced operation (the engine's retry took over) no longer speaks for `id`
+                if !OPS.with(|o| o.borrow().get(&id).is_some_and(|x| *x == op)) {
+                    return Ok(());
+                }
+                let (state, reason) = state_of(&op);
+                let mut p = PWSTR::null();
+                let _ = op.ResultFilePath(&mut p);
+                let (received, total) = bytes(&op);
+                push(Ev::Dl(DlEv::State { id, state, reason, path: take(p), received, total }));
+            }
+            Ok(())
+        })),
+        &mut t,
+    )
+}
+
 /// Listens for downloads started by this page.
 pub unsafe fn hook(wv: &ICoreWebView2, tab: TabId) -> windows::core::Result<()> {
     let Ok(wv4) = wv.cast::<ICoreWebView2_4>() else { return Ok(()) };
     let mut token = Default::default();
+    // The engine's own download flyout (Edge's "다운로드" box) can still open by other paths
+    // (its Ctrl+J when our shortcut check misses, an extension, a page): close it at once
+    // and show our panel instead.
+    if let Ok(wv9) = wv.cast::<ICoreWebView2_9>() {
+        wv9.add_IsDefaultDownloadDialogOpenChanged(
+            &IsDefaultDownloadDialogOpenChangedEventHandler::create(Box::new(move |s, _| {
+                let Some(s) = s.and_then(|s| s.cast::<ICoreWebView2_9>().ok()) else { return Ok(()) };
+                let mut open = BOOL(0);
+                s.IsDefaultDownloadDialogOpen(&mut open)?;
+                if open.as_bool() {
+                    s.CloseDefaultDownloadDialog()?;
+                    push(Ev::Key(tab, lepton::keys::Shortcut::Downloads));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
     wv4.add_DownloadStarting(
         &DownloadStartingEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
             // our panel shows it: no engine popup
             args.SetHandled(true)?;
             let op = args.DownloadOperation()?;
-            // The engine retries a dropped download by itself and announces the same
-            // operation again: it keeps its id, events and place in the list.
-            if let Some(id) = OPS.with(|o| o.borrow().iter().find(|(_, x)| **x == op).map(|(id, _)| *id)) {
-                let (received, total) = bytes(&op);
-                let mut p = PWSTR::null();
-                args.ResultFilePath(&mut p)?;
-                push(Ev::Dl(DlEv::State { id, state: State::Running, reason: String::new(), path: take(p), received, total }));
-                return Ok(());
-            }
-            let id = NEXT.with(|c| c.replace(c.get() + 1));
             let mut p = PWSTR::null();
             op.Uri(&mut p)?;
             let url = take(p);
             let mut p = PWSTR::null();
             args.ResultFilePath(&mut p)?;
             let path = take(p);
+            // The engine retries a dropped download by itself and announces it again, as the
+            // same operation or as a new one for the same address and file: either way it keeps
+            // its id and place in the list (a real second download gets a "(1)" file name).
+            let again = OPS.with(|o| {
+                let o = o.borrow();
+                o.iter().find(|(_, x)| **x == op).map(|(id, _)| (*id, true)).or_else(|| {
+                    o.iter().find(|(_, x)| same_file(x, &url, &path)).map(|(id, _)| (*id, false))
+                })
+            });
+            if let Some((id, same)) = again {
+                if !same {
+                    watch(&op, id)?;
+                    OPS.with(|o| o.borrow_mut().insert(id, op.clone()));
+                }
+                let (received, total) = bytes(&op);
+                watch_poll(id, received, true);
+                push(Ev::Dl(DlEv::State { id, state: State::Running, reason: String::new(), path, received, total }));
+                return Ok(());
+            }
+            let id = NEXT.with(|c| c.replace(c.get() + 1));
             let (_, total) = bytes(&op);
-            let mut t = Default::default();
-            op.add_BytesReceivedChanged(
-                &BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
-                    if let Some(op) = op {
-                        let (received, total) = bytes(&op);
-                        push(Ev::Dl(DlEv::Progress { id, received, total }));
-                    }
-                    Ok(())
-                })),
-                &mut t,
-            )?;
-            op.add_StateChanged(
-                &StateChangedEventHandler::create(Box::new(move |op, _| {
-                    if let Some(op) = op {
-                        let (state, reason) = state_of(&op);
-                        let mut p = PWSTR::null();
-                        let _ = op.ResultFilePath(&mut p);
-                        let (received, total) = bytes(&op);
-                        push(Ev::Dl(DlEv::State { id, state, reason, path: take(p), received, total }));
-                    }
-                    Ok(())
-                })),
-                &mut t,
-            )?;
+            watch(&op, id)?;
             OPS.with(|o| o.borrow_mut().insert(id, op));
+            watch_poll(id, 0, false);
             push(Ev::Dl(DlEv::Started { id, tab, url, path, total }));
             if ASK.with(Cell::get) {
                 let d = args.GetDeferral()?;
@@ -210,12 +329,16 @@ pub fn pause(id: u64) {
 
 /// Resumes a paused or interrupted download. False when the engine can't (start over).
 pub fn resume(id: u64) -> bool {
-    with_op(id, |op| unsafe {
+    let ok = with_op(id, |op| unsafe {
         let mut can = BOOL(0);
         let _ = op.CanResume(&mut can);
         can.as_bool() && op.Resume().is_ok()
     })
-    .unwrap_or(false)
+    .unwrap_or(false);
+    if ok {
+        watch_poll(id, 0, false);
+    }
+    ok
 }
 
 pub fn cancel(id: u64) {
@@ -228,6 +351,7 @@ pub fn cancel(id: u64) {
 /// Drops the operation (finished and no longer resumable, or removed from the list).
 pub fn forget(id: u64) {
     OPS.with(|o| o.borrow_mut().remove(&id));
+    WATCHED.with(|r| r.borrow_mut().remove(&id));
 }
 
 fn with_op<R>(id: u64, f: impl FnOnce(&ICoreWebView2DownloadOperation) -> R) -> Option<R> {
@@ -235,60 +359,6 @@ fn with_op<R>(id: u64, f: impl FnOnce(&ICoreWebView2DownloadOperation) -> R) -> 
     Some(f(&op))
 }
 
-/// The "save as" dialog, starting at `path`. None if the user closed it.
-pub fn ask_save_path(owner: Option<HWND>, path: &str) -> Option<String> {
-    let p = std::path::Path::new(path);
-    unsafe {
-        let dlg: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        let _ = dlg.SetOptions(dlg.GetOptions().unwrap_or_default() | FOS_OVERWRITEPROMPT | FOS_FORCEFILESYSTEM);
-        let _ = dlg.SetTitle(&HSTRING::from("다른 이름으로 저장"));
-        if let Some(name) = p.file_name() {
-            let _ = dlg.SetFileName(&HSTRING::from(name));
-        }
-        if let Some(ext) = p.extension() {
-            let _ = dlg.SetDefaultExtension(&HSTRING::from(ext));
-        }
-        if let Some(dir) = p.parent() {
-            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir.as_os_str()), None) {
-                let _ = dlg.SetFolder(&item);
-            }
-        }
-        dlg.Show(owner).ok()?;
-        let item = dlg.GetResult().ok()?;
-        let s = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        let out = s.to_string().ok();
-        CoTaskMemFree(Some(s.0 as *const _));
-        out
-    }
-}
 
-/// A folder picker, starting at `start`. None if the user closed it.
-pub fn pick_folder(owner: Option<HWND>, start: Option<&str>) -> Option<String> {
-    unsafe {
-        let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        let _ = dlg.SetOptions(dlg.GetOptions().unwrap_or_default() | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-        let _ = dlg.SetTitle(&HSTRING::from("다운로드 저장 위치"));
-        if let Some(dir) = start {
-            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(dir), None) {
-                let _ = dlg.SetFolder(&item);
-            }
-        }
-        dlg.Show(owner).ok()?;
-        let item = dlg.GetResult().ok()?;
-        let s = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        let out = s.to_string().ok();
-        CoTaskMemFree(Some(s.0 as *const _));
-        out
-    }
-}
 
-/// Opens Explorer with the file selected.
-pub fn show_in_folder(path: &str) {
-    use std::os::windows::process::CommandExt;
-    let p = std::path::Path::new(path);
-    if p.exists() {
-        let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn();
-    } else if let Some(dir) = p.parent() {
-        crate::platform::open_folder(Some(dir.to_path_buf()));
-    }
-}
+

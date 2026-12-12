@@ -1,9 +1,9 @@
 param([string]$Exe = "", [int]$Idle = 60, [string]$Out = "")
 # CPU/memory of the browser process and its WebView2 process tree while idle.
 # Run outside the Claude package (WMI) — see CLAUDE.md 3.1. Pass -Exe to compare another browser
-# (Edge: msedge.exe with its own --user-data-dir), default: the release AxNox Browser.
+# (Edge: msedge.exe with its own --user-data-dir), default: the release Lepton.
 $root = Split-Path $PSScriptRoot -Parent
-if ($Exe -eq "") { $Exe = "$root\target\release\axnox-browser.exe" }
+if ($Exe -eq "") { $Exe = "$root\target\release\lepton.exe" }
 $name = [IO.Path]::GetFileNameWithoutExtension($Exe)
 
 function Tree($rootPid) {

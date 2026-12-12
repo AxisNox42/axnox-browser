@@ -1,9 +1,11 @@
 //! Puts the UI pack (layout + theme) and the tab list onto the Slint window.
-use crate::{BarData, Bridge, DownloadData, MainWindow, RowData, SuggestData, TabData, Theme};
-use axnox_browser::history::Suggestion;
-use axnox_browser::layout::{rows, Bar, BarMode, Edge, Item, Layout};
-use axnox_browser::tabs::{Tab, TabState};
-use axnox_browser::theme::{Rgb, Theme as ThemeCfg};
+use crate::{BarData, BarKind, Bridge, DlLook, DownloadData, MainWindow, MenuData, Metrics, PartKind, RowData, SuggestData, TabData, TabLook, Theme};
+use lepton::history::Suggestion;
+use lepton::layout::{rows, Bar, BarMode, Edge, Item, Layout, SIDE_MAX, SIDE_MIN};
+use lepton::menus::{main_menu, Entry};
+use lepton::tabs::{Tab, TabState};
+use lepton::theme::{Rgb, Theme as ThemeCfg};
+use lepton::tuning::GROUP_ICONS;
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 
@@ -11,26 +13,28 @@ fn color(c: Rgb) -> Color {
     Color::from_rgb_u8(c.0, c.1, c.2)
 }
 
-fn item_code(i: Item) -> i32 {
-    match i {
-        Item::Tabs => 0,
-        Item::Address => 1,
-        Item::Back => 2,
-        Item::Forward => 3,
-        Item::Reload => 4,
-        Item::NewTab => 5,
-        Item::Panels => 6,
-        Item::Spacer => 7,
-        Item::Menu => 8,
-        Item::Downloads => 9,
-    }
+/// None: nothing to draw (`panels`, which old packs may still list).
+fn part(i: Item) -> Option<PartKind> {
+    Some(match i {
+        Item::Tabs => PartKind::Tabs,
+        Item::Address => PartKind::Address,
+        Item::Back => PartKind::Back,
+        Item::Forward => PartKind::Forward,
+        Item::Reload => PartKind::Reload,
+        Item::NewTab => PartKind::NewTab,
+        Item::Panels => return None,
+        Item::Spacer => PartKind::Spacer,
+        Item::Menu => PartKind::Menu,
+        Item::Downloads => PartKind::Downloads,
+        Item::Extensions => PartKind::Extensions,
+    })
 }
 
 fn bar_data(b: &Bar, vertical: bool) -> BarData {
     let rows: Vec<RowData> = rows(&b.items, vertical)
         .iter()
         .map(|r| RowData {
-            items: ModelRc::new(VecModel::from(r.items.iter().map(|&i| item_code(i)).collect::<Vec<_>>())),
+            items: ModelRc::new(VecModel::from(r.items.iter().filter_map(|&i| part(i)).collect::<Vec<_>>())),
             tabs_plus: r.tabs_plus,
             stretch: r.stretches(),
         })
@@ -38,9 +42,9 @@ fn bar_data(b: &Bar, vertical: bool) -> BarData {
     BarData {
         size: b.size as f32,
         mode: match b.mode {
-            BarMode::Fixed => 0,
-            BarMode::Collapsed => 1,
-            BarMode::AutoHide => 2,
+            BarMode::Fixed => BarKind::Fixed,
+            BarMode::Collapsed => BarKind::Collapsed,
+            BarMode::AutoHide => BarKind::AutoHide,
         },
         rows: ModelRc::new(VecModel::from(rows)),
         has_address: b.items.contains(&Item::Address),
@@ -89,14 +93,34 @@ pub fn apply_theme(ui: &MainWindow, t: &ThemeCfg, animations: bool) {
     th.set_radius(t.radius as f32);
     th.set_font(t.font.as_str().into());
     th.set_density(t.density);
-    th.set_anim(if animations { 150 } else { 0 });
+    th.set_font_size(t.font_size as f32);
+    set_animations(ui, t, animations);
+    let m = ui.global::<Metrics>();
+    m.set_tab_h(t.tab_height as f32);
+    m.set_gap(t.gap as f32);
+    m.set_side_min(SIDE_MIN as f32);
+    m.set_side_max(SIDE_MAX as f32);
 }
 
-/// Puts the bars of `l` on the window. `tabs_top` tells the menu which preset is in use.
+pub fn set_animations(ui: &MainWindow, t: &ThemeCfg, on: bool) {
+    ui.global::<Theme>().set_anim(if on { t.animation_ms as i64 } else { 0 });
+}
+
+pub fn menu_model<C>(m: &[Entry<C>]) -> ModelRc<MenuData> {
+    let rows: Vec<MenuData> = m.iter().map(|e| MenuData { label: e.label.into(), keys: e.keys.as_str().into(), gap: e.gap, off: false }).collect();
+    ModelRc::new(VecModel::from(rows))
+}
+
+/// Is this the Mac version (shortcut names)?
+pub const MAC: bool = cfg!(target_os = "macos");
+
+/// Puts the bars of `l` on the window, and the main menu that goes with them. `tabs_top`:
+/// which preset is in use.
 pub fn apply_layout(ui: &MainWindow, l: &Layout, compact: bool, tabs_top: bool) {
     let br = ui.global::<Bridge>();
-    br.set_compact(compact);
-    br.set_tabs_top(tabs_top);
+    let menu = main_menu(compact, tabs_top, MAC);
+    br.set_menu_gaps(menu.iter().filter(|e| e.gap).count() as i32);
+    br.set_menu_rows(menu_model(&menu));
     ui.set_top_bars(fixed_bars(l, Edge::Top));
     ui.set_bottom_bars(fixed_bars(l, Edge::Bottom));
     ui.set_left_bars(fixed_bars(l, Edge::Left));
@@ -138,10 +162,7 @@ pub fn icon_file_ok(key: &str) -> bool {
 
 /// The app icon, for the browser's own pages.
 pub fn app_icon() -> Option<slint::Image> {
-    thread_local! {
-        static ICON: Option<slint::Image> = decode_icon(include_bytes!("../icons/128x128.png"));
-    }
-    ICON.with(|i| i.clone())
+    Some(crate::app_icon::image())
 }
 
 /// Decodes a favicon PNG into an image (None when it is not a readable PNG).
@@ -183,10 +204,11 @@ pub fn tab_rows(
         .filter_map(|row| {
             let t = get(main(row))?;
             let icons: Vec<slint::Image> = if row.len() > 1 {
-                row.iter().filter_map(|&m| get(m)).map(|m| icon(&m.url).unwrap_or_default()).take(4).collect()
+                row.iter().filter_map(|&m| get(m)).map(|m| icon(&m.url).unwrap_or_default()).take(GROUP_ICONS).collect()
             } else {
                 vec![]
             };
+            let own = icon(&t.url);
             Some(TabData {
                 id: t.id as i32,
                 title: SharedString::from(if !t.title.is_empty() {
@@ -199,14 +221,14 @@ pub fn tab_rows(
                 host: badge(&t.url, &t.title).into(),
                 pinned: t.pinned,
                 state: match t.state {
-                    TabState::Live => 0,
-                    TabState::Frozen => 1,
-                    TabState::Discarded => 2,
+                    TabState::Live => TabLook::Live,
+                    TabState::Frozen => TabLook::Frozen,
+                    TabState::Discarded => TabLook::Asleep,
                 },
                 audible: row.iter().filter_map(|&m| get(m)).any(|m| m.audible),
                 loading: loading(t.id),
-                has_icon: icon(&t.url).is_some(),
-                icon: icon(&t.url).unwrap_or_default(),
+                has_icon: own.is_some(),
+                icon: own.unwrap_or_default(),
                 grouped: grouped(t.id),
                 members: row.len() as i32,
                 icons: ModelRc::new(VecModel::from(icons)),
@@ -216,14 +238,8 @@ pub fn tab_rows(
         .collect()
 }
 
-/// Puts `rows` into the tab list the window already shows, changing only rows that differ.
-/// A new model would rebuild every tab item, which drops a press in progress (tab dragging).
-pub fn set_tab_rows(current: ModelRc<TabData>, rows: Vec<TabData>) -> Option<ModelRc<TabData>> {
-    set_rows(current, rows)
-}
-
-/// [`set_tab_rows`] for any list the chrome shows (panes, dividers): keeps the model so
-/// items under the mouse are not rebuilt while dragging.
+/// Puts `rows` into a list the window already shows, changing only rows that differ. A new
+/// model would rebuild every item, which drops a press in progress (dragging a tab).
 pub fn set_rows<T: Clone + PartialEq + 'static>(current: ModelRc<T>, rows: Vec<T>) -> Option<ModelRc<T>> {
     use slint::Model;
     let Some(m) = current.as_any().downcast_ref::<VecModel<T>>() else {
@@ -264,14 +280,13 @@ pub fn suggest_model(s: &[Suggestion], icon: &dyn Fn(&str) -> Option<slint::Imag
 
 /// The downloads panel rows. `speed` gives bytes/s of a running download, `missing` tells
 /// which finished files are gone.
-pub fn download_model(
-    list: &axnox_browser::downloads::List,
+pub fn download_rows(
+    list: &lepton::downloads::List,
     speed: &dyn Fn(u64) -> Option<f64>,
     missing: &dyn Fn(u64) -> bool,
-) -> ModelRc<DownloadData> {
-    use axnox_browser::downloads::State;
-    let v: Vec<DownloadData> = list
-        .items
+) -> Vec<DownloadData> {
+    use lepton::downloads::State;
+    list.items
         .iter()
         .map(|r| {
             let gone = r.state == State::Done && missing(r.id);
@@ -282,14 +297,13 @@ pub fn download_model(
                 status: r.status(speed(r.id), !gone).into(),
                 progress: if r.state.active() { r.fraction().unwrap_or(-1.0) } else { 1.0 },
                 state: match r.state {
-                    State::Running => 0,
-                    State::Paused => 1,
-                    State::Done if gone => 4,
-                    State::Done => 2,
-                    State::Cancelled | State::Failed => 3,
+                    State::Running => DlLook::Running,
+                    State::Paused => DlLook::Paused,
+                    State::Done if gone => DlLook::Missing,
+                    State::Done => DlLook::Done,
+                    State::Cancelled | State::Failed => DlLook::Failed,
                 },
             }
         })
-        .collect();
-    ModelRc::new(Rc::new(VecModel::from(v)))
+        .collect()
 }

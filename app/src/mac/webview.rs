@@ -1,8 +1,9 @@
 //! WKWebView pages via wry (macOS). Events WebKit has no wry hook for (address changes inside
 //! a page, sound, full screen, site icon, the browser's shortcuts) come from `keys.js`.
-use crate::events::{push, Ev, PageEv, Shortcut};
+use crate::events::{push, Ev, PageEv, PipMsg};
+use lepton::keys::{self, Shortcut};
 use crate::pages;
-use axnox_browser::tabs::TabId;
+use lepton::tabs::TabId;
 use objc2::msg_send;
 use objc2::runtime::AnyObject;
 use raw_window_handle::HasWindowHandle;
@@ -15,6 +16,8 @@ const DIRTY_JS: &str = include_str!("../inject/dirty.js");
 const CANVAS_JS: &str = include_str!("../inject/canvas.js");
 const KEYS_JS: &str = include_str!("keys.js");
 const FIND_JS: &str = include_str!("find.js");
+/// Shown in the about window.
+pub const ENGINE_NAME: &str = "WKWebView";
 pub const PIP_JS: &str = include_str!("../inject/pip.js");
 
 pub struct Engine {
@@ -71,37 +74,13 @@ pub fn set_mods(cmd: bool, ctrl: bool, shift: bool, alt: bool) {
 /// The browser shortcut for a key going down now in the chrome (modifiers as last reported).
 pub fn shortcut(vk: u32) -> Option<Shortcut> {
     let (cmd, ctrl, shift, alt) = MODS.with(Cell::get);
-    shortcut_with(vk, cmd, ctrl, shift, alt)
+    keys::find_mac(vk, cmd, ctrl, shift, alt)
 }
 
-/// Same table as Windows with Cmd in Ctrl's place (Ctrl+Tab stays Ctrl+Tab).
-fn shortcut_with(vk: u32, cmd: bool, ctrl: bool, shift: bool, alt: bool) -> Option<Shortcut> {
-    let key = char::from_u32(vk).unwrap_or('\0');
-    if vk == 0x09 && ctrl && !cmd && !alt {
-        return Some(if shift { Shortcut::PrevTab } else { Shortcut::NextTab });
-    }
-    if ctrl {
-        return None;
-    }
-    Some(match (cmd, shift, alt, vk) {
-        (true, false, false, _) if key == 'T' => Shortcut::NewTab,
-        (true, false, false, _) if key == 'W' => Shortcut::CloseTab,
-        (true, false, false, _) if key == 'L' => Shortcut::FocusAddress,
-        (true, true, false, _) if key == 'T' => Shortcut::Reopen,
-        (true, false, false, 0x31..=0x38) => Shortcut::TabAt((vk - 0x31) as usize),
-        (true, false, false, 0x39) => Shortcut::LastTab,
-        (false, false, false, 0x75) => Shortcut::FocusAddress, // F6
-        (false, false, false, 0x7A) => Shortcut::Fullscreen,   // F11
-        (false, false, false, 0x70) => Shortcut::Help,         // F1
-        (true, false, false, 0xBC) => Shortcut::Settings,      // Cmd+,
-        (true, false, true, _) if key == 'C' => Shortcut::Compact,
-        (true, false, false, _) if key == 'J' => Shortcut::Downloads,
-        (true, false, true, 0xDC) => Shortcut::SplitRight,
-        (true, false, true, 0xBD) => Shortcut::SplitDown,
-        (true, false, true, _) if key == 'U' => Shortcut::Ungroup,
-        (true, false, true, _) if key == 'P' => Shortcut::Pip,
-        _ => return None,
-    })
+/// `keys.js` with this run's token and the shortcut table.
+fn keys_js() -> String {
+    let list: Vec<String> = keys::mac_combos().iter().map(|(vk, [m, c, s, a])| format!("[{vk},{m},{c},{s},{a}]")).collect();
+    KEYS_JS.replace("__TOKEN__", token()).replace("__KEYS__", &format!("[{}]", list.join(",")))
 }
 
 /// Base64 (standard alphabet) to bytes; None on bad input.
@@ -134,7 +113,7 @@ fn from_script(id: TabId, m: &str) {
     if let Some(k) = m.strip_prefix("key:") {
         let v: Vec<u32> = k.split(',').filter_map(|x| x.parse().ok()).collect();
         if let [vk, cmd, ctrl, shift, alt] = v[..] {
-            if let Some(s) = shortcut_with(vk, cmd == 1, ctrl == 1, shift == 1, alt == 1) {
+            if let Some(s) = keys::find_mac(vk, cmd == 1, ctrl == 1, shift == 1, alt == 1) {
                 push(Ev::Key(id, s));
             }
         }
@@ -154,12 +133,44 @@ fn from_script(id: TabId, m: &str) {
     }
 }
 
+/// A new-window request kept connected to its opener: Windows only so far (WebKit wants the
+/// new view inside its callback), so this is never made here.
+#[derive(Debug)]
+pub struct Popup {
+    pub sized: bool,
+}
+
+impl Popup {
+    pub fn adopt(&self, _p: &Page) -> bool {
+        false
+    }
+}
+
+/// A right-click menu request: WebKit shows its own menu, so this is never made here.
+#[derive(Debug)]
+#[allow(dead_code)]
+pub struct PageMenu {
+    pub target: lepton::ctxmenu::Target,
+    pub items: Vec<lepton::ctxmenu::EngineItem>,
+    pub at: (i32, i32),
+}
+
+impl PageMenu {
+    pub fn run(&self, _command: i32) {}
+}
+
 impl Page {
+    /// Right-click menu: WebKit's own here.
+    pub fn set_own_menu(&self, _on: bool) {}
+
+    /// A capture of the page: not on macOS yet.
+    pub fn capture(&self, _id: TabId, _copy: bool) {}
+
     /// Creates a page as a child of `parent`, hidden until [`Page::show`].
-    pub fn create(engine: &mut Engine, parent: &impl HasWindowHandle, id: TabId, url: &str) -> std::result::Result<Page, String> {
-        let keys = KEYS_JS.replace("__TOKEN__", token());
+    pub fn create(engine: &mut Engine, parent: &impl HasWindowHandle, id: TabId, url: Option<&str>) -> std::result::Result<Page, String> {
+        let keys = keys_js();
         let b = WebViewBuilder::new_with_web_context(&mut engine.context)
-            .with_url(pages::to_load(url))
+            .with_url(pages::to_load(url.unwrap_or("about:blank")))
             .with_visible(false)
             .with_devtools(true)
             .with_initialization_script(&keys)
@@ -175,8 +186,8 @@ impl Page {
                 } else if body.starts_with("dirty:") {
                     push(Ev::Page(id, PageEv::FormDirty(body == "dirty:1")));
                 } else if let Some(cmd) = body.strip_prefix("pip:") {
-                    if matches!(cmd, "found" | "none" | "back" | "close" | "drag") {
-                        push(Ev::Page(id, PageEv::Pip(cmd.to_string())));
+                    if let Some(m) = PipMsg::parse(cmd) {
+                        push(Ev::Page(id, PageEv::Pip(m)));
                     }
                 } else if from_internal {
                     push(Ev::Page(id, PageEv::Ipc(body)));
@@ -191,7 +202,7 @@ impl Page {
             .with_download_started_handler(move |url, path| super::downloads::started(id, url, path))
             .with_download_completed_handler(super::downloads::completed)
             .with_new_window_req_handler(move |url, _| {
-                push(Ev::Page(id, PageEv::NewWindow(url)));
+                push(Ev::Page(id, PageEv::NewWindow(url, None)));
                 NewWindowResponse::Deny
             });
         let view = b.build_as_child(parent).map_err(|e| format!("웹 페이지를 만들지 못했습니다: {e}"))?;
@@ -278,6 +289,15 @@ impl Page {
         }
     }
 
+    /// WebKit draws its own find bar.
+    pub fn own_find(&self) -> bool {
+        false
+    }
+
+    pub fn find(&self, _text: &str, _forward: bool, _next: bool) {}
+
+    pub fn stop_find(&self) {}
+
     /// Opens the in-page find bar (`find.js`).
     pub fn open_find(&self) {
         let _ = self.view.evaluate_script("document.dispatchEvent(new Event('axnox-find'))");
@@ -295,6 +315,11 @@ impl Page {
         }
     }
 
+    /// Extensions are not offered on macOS yet.
+    pub fn create_popup(_engine: &mut Engine, _parent: &impl HasWindowHandle, _id: TabId, _url: &str, _tab: &str) -> std::result::Result<Page, String> {
+        Err("Mac 버전에서는 아직 확장 프로그램을 쓸 수 없습니다".into())
+    }
+
     pub fn webview(&self) -> &WebView {
         &self.view
     }
@@ -309,13 +334,6 @@ mod tests {
         assert_eq!(unbase64("aGVsbG8=").unwrap(), b"hello");
         assert_eq!(unbase64("aGk=").unwrap(), b"hi");
         assert!(unbase64("a$b=").is_none());
-    }
-
-    #[test]
-    fn cmd_plays_ctrl() {
-        assert_eq!(shortcut_with('T' as u32, true, false, false, false), Some(Shortcut::NewTab));
-        assert_eq!(shortcut_with('T' as u32, false, true, false, false), None);
-        assert_eq!(shortcut_with(0x09, false, true, true, false), Some(Shortcut::PrevTab));
     }
 }
 

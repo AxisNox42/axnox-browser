@@ -1,4 +1,4 @@
-"""Writes target/release/THIRD-PARTY-NOTICES.txt: every crate shipped in axnox-browser.exe
+"""Writes target/release/THIRD-PARTY-NOTICES.txt: every crate shipped in lepton.exe
 (normal dependencies for Windows x64) with its license and the license texts it carries.
 Identical license texts are printed once and listed with all crates that use them.
 
@@ -12,7 +12,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TARGET = "x86_64-pc-windows-msvc"
-APP = "axnox-browser"
+APP = "lepton-app"
 LICENSE_PREFIXES = ("license", "licence", "copying", "notice", "copyright", "unlicense")
 
 meta = json.loads(
@@ -35,7 +35,7 @@ for line in tree.splitlines():
         wanted.add((parts[0], parts[1][1:]))
 seen = {i for i, p in pkgs.items() if (p["name"], p["version"]) in wanted}
 
-ours = {"axnox-browser", "axnox_browser"}
+ours = {"lepton-app", "lepton"}
 crates = sorted((pkgs[i] for i in seen if pkgs[i]["name"] not in ours), key=lambda p: (p["name"], p["version"]))
 
 texts = {}  # hash -> (text, [crate labels])
@@ -61,7 +61,7 @@ for p in crates:
 out = ROOT / "target" / "release" / "THIRD-PARTY-NOTICES.txt"
 out.parent.mkdir(parents=True, exist_ok=True)
 with out.open("w", encoding="utf-8", newline="\r\n") as w:
-    w.write("AxNox Browser — third-party software notices\n")
+    w.write("Lepton — third-party software notices\n")
     w.write("=" * 60 + "\n\n")
     w.write("The web engine is Microsoft Edge WebView2 Runtime, installed and updated by Windows;\n")
     w.write("it is not included in this program.\n\n")

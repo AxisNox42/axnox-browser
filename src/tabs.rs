@@ -53,6 +53,8 @@ pub struct Tabs {
     active: Option<TabId>,
     /// Tabs on screen besides the active one (other split panes, floating windows).
     shown: Vec<TabId>,
+    /// Tabs that must stay awake though hidden (their popup is still open).
+    kept: Vec<TabId>,
     closed: Vec<(usize, Tab)>,
     next_id: TabId,
 }
@@ -182,6 +184,19 @@ impl Tabs {
             t.state = TabState::Live;
         }
         out
+    }
+
+    /// Sets the tabs that must not sleep though hidden. One that leaves the set starts its
+    /// idle clock over.
+    pub fn set_kept(&mut self, ids: &[TabId], now: u64) {
+        let old = std::mem::replace(&mut self.kept, ids.to_vec());
+        for id in old {
+            if !self.kept.contains(&id) && !self.on_screen(id) {
+                if let Some(t) = self.get_mut(id) {
+                    t.hidden_since = Some(now);
+                }
+            }
+        }
     }
 
     fn on_screen(&self, id: TabId) -> bool {
@@ -329,9 +344,10 @@ impl Tabs {
     pub fn tick(&mut self, now: u64, p: &Policy) -> Vec<Action> {
         let active = self.active;
         let shown = &self.shown;
+        let kept = &self.kept;
         let mut out = Vec::new();
         for t in &mut self.tabs {
-            if Some(t.id) == active || shown.contains(&t.id) || t.audible || t.form_dirty || t.downloading {
+            if Some(t.id) == active || shown.contains(&t.id) || kept.contains(&t.id) || t.audible || t.form_dirty || t.downloading {
                 continue;
             }
             let Some(since) = t.hidden_since else { continue };

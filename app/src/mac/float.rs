@@ -2,27 +2,27 @@
 //! own borderless Slint window (wry `reparent`), as on Windows. PIP stays on top through the
 //! window's `always-on-top`. Resizing by the edges is left to the window itself (winit can't
 //! start a resize drag on macOS).
-use crate::events::{push, Ev};
+use crate::events::{push, Ev, FloatCmd};
 use crate::platform::Hwnd;
 use crate::FloatWindow;
-use axnox_browser::split::Rect;
-use axnox_browser::tabs::TabId;
+use lepton::split::Rect;
+use lepton::tabs::TabId;
+use lepton::tuning::{FLOAT_PART, PIP_MARGIN, PIP_SIZE, WINDOW_POLL, WINDOW_POLLS};
 use slint::winit_030::WinitWindowAccessor;
 use slint::ComponentHandle;
 
 pub const INSET: f32 = 4.0;
-pub const MIN_W: f32 = 200.0;
-pub const MIN_H: f32 = 120.0;
 
-/// A new floating window: 45% of the page area, in the middle.
+/// A new floating window: a part of the page area, in the middle.
 pub fn default_rect(area: Rect) -> Rect {
-    let (w, h) = (area.w * 0.45, area.h * 0.45);
+    let (w, h) = (area.w * FLOAT_PART, area.h * FLOAT_PART);
     Rect { x: area.x + (area.w - w) / 2.0, y: area.y + (area.h - h) / 2.0, w, h }
 }
 
-/// A new picture-in-picture window: 480×270 in the bottom right of the work area, 16 px in.
+/// A new picture-in-picture window: in the bottom right of the work area.
 pub fn pip_default_rect(work: Rect) -> Rect {
-    Rect { x: work.x + work.w - 480.0 - 16.0, y: work.y + work.h - 270.0 - 16.0, w: 480.0, h: 270.0 }
+    let (w, h) = PIP_SIZE;
+    Rect { x: work.x + work.w - w - PIP_MARGIN, y: work.y + work.h - h - PIP_MARGIN, w, h }
 }
 
 /// The screen of `h` without the menu bar and Dock, in points (= logical px), top-left origin.
@@ -63,20 +63,21 @@ impl FloatWin {
         let ui = FloatWindow::new().map_err(|e| format!("떠 있는 창을 만들지 못했습니다: {e}"))?;
         ui.set_page_title(title.into());
         ui.set_header(!pip);
-        ui.on_start_move(move || push(Ev::FloatCmd(tab, "move".into())));
-        ui.on_start_resize(move |edge| push(Ev::FloatCmd(tab, format!("resize:{edge}"))));
-        ui.on_dock(move || push(Ev::FloatCmd(tab, "dock".into())));
-        ui.on_close_float(move || push(Ev::FloatCmd(tab, "close".into())));
-        ui.on_activated(move || push(Ev::FloatCmd(tab, "raise".into())));
+        ui.set_app_icon(crate::app_icon::image());
+        ui.on_start_move(move || push(Ev::FloatCmd(tab, FloatCmd::Move)));
+        ui.on_start_resize(move |edge| push(Ev::FloatCmd(tab, FloatCmd::Resize(edge))));
+        ui.on_dock(move || push(Ev::FloatCmd(tab, FloatCmd::Dock)));
+        ui.on_close_float(move || push(Ev::FloatCmd(tab, FloatCmd::Close)));
+        ui.on_activated(move || push(Ev::FloatCmd(tab, FloatCmd::Raise)));
         ui.window().on_close_requested(move || {
-            push(Ev::FloatCmd(tab, "close".into()));
+            push(Ev::FloatCmd(tab, FloatCmd::Close));
             slint::CloseRequestResponse::KeepWindowShown
         });
         {
             use slint::winit_030::{winit::event::WindowEvent, EventResult};
             ui.window().on_winit_window_event(move |_, ev| {
                 if matches!(ev, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
-                    push(Ev::FloatCmd(tab, "moved".into()));
+                    push(Ev::FloatCmd(tab, FloatCmd::Moved));
                 }
                 EventResult::Propagate
             });
@@ -84,17 +85,17 @@ impl FloatWin {
         Ok(FloatWin { ui, pip })
     }
 
-    /// Pushes `FloatCmd(tab, "ready")` once the native window exists.
+    /// Pushes `FloatCmd::Ready` once the native window exists.
     pub fn when_ready(&self, tab: TabId) {
         fn attempt(w: slint::Weak<FloatWindow>, tab: TabId, left: u32) {
             let Some(ui) = w.upgrade() else { return };
             if crate::platform::main_hwnd(ui.window()).is_some() {
-                push(Ev::FloatCmd(tab, "ready".into()));
+                push(Ev::FloatCmd(tab, FloatCmd::Ready));
             } else if left > 0 {
-                slint::Timer::single_shot(std::time::Duration::from_millis(20), move || attempt(w, tab, left - 1));
+                slint::Timer::single_shot(WINDOW_POLL, move || attempt(w, tab, left - 1));
             }
         }
-        attempt(self.ui.as_weak(), tab, 100);
+        attempt(self.ui.as_weak(), tab, WINDOW_POLLS);
     }
 
     pub fn hwnd(&self) -> Option<Hwnd> {

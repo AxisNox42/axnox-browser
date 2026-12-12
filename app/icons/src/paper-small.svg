@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Lepton icon (default, 16/24px optimized): bolder border & larger spark -->
+  <g transform="translate(512 512) scale(1.06) translate(-512 -512)">
+    <path d="M 464 62 C 494 45 530 45 560 62 L 880 246 C 910 263 928 295 928 330 L 928 694 C 928 729 910 761 880 778 L 560 962 C 530 979 494 979 464 962 L 144 778 C 114 761 96 729 96 694 L 96 330 C 96 295 114 263 144 246 Z" fill="#141518" stroke="#454954" stroke-width="38"/>
+  </g>
+  <g transform="translate(512 512) scale(1.1872) translate(-512 -512)">
+    <path d="M 232 232 C 380 376 538 376 808 192 C 572 424 424 572 232 768 C 376 528 376 380 232 232 Z" fill="#ffffff"/>
+    <path d="M 792 792 C 644 648 486 648 216 832 C 452 600 600 452 792 256 C 648 496 648 644 792 792 Z" fill="#ffd28a"/>
+  </g>
+</svg>

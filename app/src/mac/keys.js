@@ -1,4 +1,4 @@
-// AxNox Browser (macOS): page events WebKit does not report to the app, and the browser's
+// Lepton (macOS): page events WebKit does not report to the app, and the browser's
 // own shortcuts (WebKit hands every key to the page first). Messages carry a token so a
 // site cannot fake them; `post` is taken before any page script runs.
 (() => {
@@ -8,17 +8,10 @@
   const send = (m) => post(T + m);
   const top = window.top === window;
 
-  // shortcuts: Cmd plays Ctrl's part; Ctrl+Tab stays Ctrl+Tab
-  const isShortcut = (e) => {
-    const k = e.keyCode, m = e.metaKey, c = e.ctrlKey, s = e.shiftKey, a = e.altKey;
-    if (k === 9 && c && !m && !a) return true; // Ctrl+(Shift+)Tab
-    if (k === 112 || k === 117 || k === 122) return !m && !c && !a && !s; // F1, F6, F11
-    if (!m || c) return false;
-    if (!a && !s) return [84, 87, 76, 74, 188].includes(k) || (k >= 49 && k <= 57); // T W L J , 1-9
-    if (!a && s) return k === 84; // Shift+T
-    if (a && !s) return [67, 85, 80, 220, 189].includes(k); // C U P \ -
-    return false;
-  };
+  // shortcuts (core `keys`): [keyCode, cmd, ctrl, shift, alt]
+  const KEYS = __KEYS__;
+  const isShortcut = (e) => KEYS.some(([k, m, c, s, a]) =>
+    e.keyCode === k && e.metaKey === m && e.ctrlKey === c && e.shiftKey === s && e.altKey === a);
   addEventListener("keydown", (e) => {
     if (!isShortcut(e)) return;
     e.preventDefault();

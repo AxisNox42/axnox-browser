@@ -3,8 +3,8 @@
 //! shows as running until it ends; cancel only hides it.
 use crate::events::{push, DlEv, Ev};
 use crate::platform::Hwnd;
-use axnox_browser::downloads::State;
-use axnox_browser::tabs::TabId;
+use lepton::downloads::State;
+use lepton::tabs::TabId;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -164,4 +164,9 @@ mod tests {
         assert_eq!(super::unique(&d, "b.zip"), d.join("b.zip"));
         std::fs::remove_dir_all(&d).unwrap();
     }
+}
+
+/// Extensions are not offered on macOS yet, so nothing asks for a file.
+pub fn pick_file(_owner: Option<Hwnd>, _title: &str, _pattern: &str) -> Option<String> {
+    None
 }

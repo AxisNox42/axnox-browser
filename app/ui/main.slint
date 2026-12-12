@@ -1,21 +1,30 @@
-import { Theme, Icons } from "theme.slint";
-import { Bridge, Overlay, TabData, BarData, SuggestData, DownloadData, PaneBox, DividerBox } from "bridge.slint";
-import { BarView, AutoBar, Hole, IconButton } from "parts.slint";
+import { Theme, Icons, Metrics } from "theme.slint";
+import { Bridge, Overlay, TabData, BarData, SuggestData, ExtData, DownloadData, PaneBox, DividerBox, MenuData, DragData, PartKind, TabLook, BarKind, BarEdge, DlLook, DlCmd } from "bridge.slint";
+import { BarView, AutoBar, Hole, IconButton, TitleBar, WindowGrips } from "parts.slint";
 import { AboutSlint, ScrollView } from "std-widgets.slint";
 export { FloatWindow } from "float.slint";
 
-export { Theme, Bridge, Overlay, TabData, BarData, SuggestData, DownloadData, PaneBox, DividerBox }
+export { Theme, Metrics, Bridge, Overlay, TabData, BarData, SuggestData, ExtData, DownloadData, PaneBox, DividerBox, MenuData, DragData, PartKind, TabLook, BarKind, BarEdge, DlLook, DlCmd }
 
 component MenuRow inherits Rectangle {
     in property <string> label;
     in property <string> keys;
     in property <bool> danger;
+    in property <bool> off;
+    in property <bool> selected;
     callback clicked();
-    height: 30px;
-    border-radius: 6px;
-    background: ta.has-hover ? Theme.s3 : transparent;
+    callback hovered();
+    height: Metrics.menu-row;
+    border-radius: Metrics.r-small;
+    background: !off && (ta.has-hover || selected) ? Theme.s3 : transparent;
     ta := TouchArea {
+        enabled: !off;
         clicked => { root.clicked(); }
+        changed has-hover => {
+            if self.has-hover {
+                root.hovered();
+            }
+        }
     }
     HorizontalLayout {
         padding-left: 10px;
@@ -24,7 +33,8 @@ component MenuRow inherits Rectangle {
             horizontal-stretch: 1;
             vertical-alignment: center;
             text: label;
-            color: danger ? Theme.danger : Theme.text;
+            overflow: elide;
+            color: off ? Theme.text3 : danger ? Theme.danger : Theme.text;
             font-size: Theme.font-size;
         }
         Text {
@@ -51,7 +61,7 @@ component SmallButton inherits Rectangle {
     callback clicked();
     width: 28px;
     height: 28px;
-    border-radius: 6px;
+    border-radius: Metrics.r-small;
     background: ta.pressed ? Theme.s3 : ta.has-hover ? Theme.s3 : transparent;
     ta := TouchArea {
         clicked => { root.clicked(); }
@@ -63,7 +73,7 @@ component SmallButton inherits Rectangle {
         viewbox-height: 24;
         commands: root.icon;
         stroke: ta.has-hover ? Theme.text : Theme.text2;
-        stroke-width: 1.8px;
+        stroke-width: Metrics.stroke;
         stroke-line-cap: round;
         fill: filled ? (ta.has-hover ? Theme.text : Theme.text2) : transparent;
     }
@@ -71,15 +81,15 @@ component SmallButton inherits Rectangle {
 
 component DownloadRow inherits Rectangle {
     in property <DownloadData> d;
-    property <bool> active: d.state == 0 || d.state == 1;
-    height: 54px;
-    border-radius: 6px;
-    background: d.state == 2 && ta.has-hover ? Theme.s3 : transparent;
+    property <bool> active: d.state == DlLook.running || d.state == DlLook.paused;
+    height: Metrics.dl-row;
+    border-radius: Metrics.r-small;
+    background: d.state == DlLook.done && ta.has-hover ? Theme.s3 : transparent;
     ta := TouchArea {
-        mouse-cursor: d.state == 2 ? pointer : default;
+        mouse-cursor: d.state == DlLook.done ? pointer : default;
         clicked => {
-            if d.state == 2 {
-                Bridge.download("open", d.id);
+            if d.state == DlLook.done {
+                Bridge.download(DlCmd.open, d.id);
             }
         }
     }
@@ -91,11 +101,11 @@ component DownloadRow inherits Rectangle {
             width: 34px;
             height: 34px;
             y: (parent.height - self.height) / 2;
-            border-radius: 6px;
+            border-radius: Metrics.r-small;
             background: Theme.s3;
             Text {
                 text: d.badge;
-                color: d.state == 2 || active ? Theme.text2 : Theme.text3;
+                color: d.state == DlLook.done || active ? Theme.text2 : Theme.text3;
                 font-size: 10px;
                 font-weight: 700;
                 horizontal-alignment: center;
@@ -109,7 +119,7 @@ component DownloadRow inherits Rectangle {
             Text {
                 text: d.name;
                 overflow: elide;
-                color: d.state == 2 || active ? Theme.text : Theme.text3;
+                color: d.state == DlLook.done || active ? Theme.text : Theme.text3;
                 font-size: Theme.font-size;
             }
             if active: Rectangle {
@@ -121,41 +131,41 @@ component DownloadRow inherits Rectangle {
                     width: d.progress < 0 ? parent.width * 0.3 : parent.width * d.progress;
                     height: parent.height;
                     border-radius: 2px;
-                    background: d.state == 1 ? Theme.text3 : Theme.text;
+                    background: d.state == DlLook.paused ? Theme.text3 : Theme.text;
                 }
             }
             Text {
                 text: d.status;
                 overflow: elide;
-                color: d.state == 3 ? Theme.danger : Theme.text3;
+                color: d.state == DlLook.failed ? Theme.danger : Theme.text3;
                 font-size: Theme.small;
             }
         }
         HorizontalLayout {
             alignment: center;
             spacing: 2px;
-            if d.state == 0: SmallButton { y: 13px; icon: Icons.pause; clicked => { Bridge.download("pause", d.id); } }
-            if d.state == 1: SmallButton { y: 13px; icon: Icons.play; filled: true; clicked => { Bridge.download("resume", d.id); } }
-            if d.state == 2: SmallButton { y: 13px; icon: Icons.folder; clicked => { Bridge.download("folder", d.id); } }
-            if d.state == 3 || d.state == 4: SmallButton { y: 13px; icon: Icons.retry; clicked => { Bridge.download("retry", d.id); } }
+            if d.state == DlLook.running: SmallButton { y: (parent.height - self.height) / 2; icon: Icons.pause; clicked => { Bridge.download(DlCmd.pause, d.id); } }
+            if d.state == DlLook.paused: SmallButton { y: (parent.height - self.height) / 2; icon: Icons.play; filled: true; clicked => { Bridge.download(DlCmd.resume, d.id); } }
+            if d.state == DlLook.done: SmallButton { y: (parent.height - self.height) / 2; icon: Icons.folder; clicked => { Bridge.download(DlCmd.folder, d.id); } }
+            if d.state == DlLook.failed || d.state == DlLook.missing: SmallButton { y: (parent.height - self.height) / 2; icon: Icons.retry; clicked => { Bridge.download(DlCmd.retry, d.id); } }
             SmallButton {
-                y: 13px;
+                y: (parent.height - self.height) / 2;
                 icon: Icons.close;
-                clicked => { Bridge.download(active ? "cancel" : "remove", d.id); }
+                clicked => { Bridge.download(active ? DlCmd.cancel : DlCmd.remove, d.id); }
             }
         }
     }
 }
 
 export component MainWindow inherits Window {
-    in property <string> win-title: "AxNox Browser";
+    in property <string> win-title: Bridge.app-name;
     title: win-title;
-    icon: @image-url("../icons/128x128.png");
-    preferred-width: 1280px;
-    preferred-height: 820px;
-    min-width: 480px;
+    icon: Bridge.app-icon;
+    preferred-width: Metrics.window-w;
+    preferred-height: Metrics.window-h;
+    min-width: Metrics.window-min-w;
     // tall enough for the main menu
-    min-height: 440px;
+    min-height: Metrics.window-min-h;
     // The chrome color all around; the page sits on a rounded card inside it.
     background: Theme.s1;
     default-font-family: Theme.font;
@@ -174,6 +184,13 @@ export component MainWindow inherits Window {
     in property <BarData> auto-right;
     in property <bool> fullscreen;
     in property <string> notice;
+    // Windows: no system frame, our own thin title bar (hidden in compact mode until the
+    // pointer reaches the top edge; always shown with a hidden top bar, which uses that edge)
+    in property <bool> custom-frame;
+    in property <bool> win-maximized;
+    no-frame: custom-frame;
+    property <bool> title-auto: custom-frame && !fullscreen && !auto-top-on && (auto-left-on || auto-right-on || auto-bottom-on);
+    property <bool> title-fixed: custom-frame && !fullscreen && !title-auto;
 
     // The page area, in logical pixels relative to the window.
     out property <length> cx: content.absolute-position.x;
@@ -189,7 +206,7 @@ export component MainWindow inherits Window {
     callback dismiss-notice();
 
     // Gaps around the page card: none toward a fixed bar (it has its own padding).
-    property <length> gap: fullscreen ? 0px : 6px;
+    property <length> gap: fullscreen ? 0px : Metrics.gap;
     property <length> pad-l: left-bars.length > 0 && !fullscreen ? 0px : gap;
     property <length> pad-r: right-bars.length > 0 && !fullscreen ? 0px : gap;
     property <length> pad-t: (top-bars.length > 0 || notice != "") && !fullscreen ? 0px : gap;
@@ -197,13 +214,17 @@ export component MainWindow inherits Window {
     out property <length> card-radius: fullscreen ? 0px : Theme.radius;
 
     VerticalLayout {
+        if title-fixed: TitleBar {
+            title: root.win-title;
+            maximized: root.win-maximized;
+        }
         for b in top-bars: BarView {
-            edge: 0;
+            edge: BarEdge.top;
             data: b;
             hidden: root.fullscreen;
         }
         if notice != "" && !fullscreen: Rectangle {
-            height: 30px;
+            height: Metrics.notice-h;
             background: Theme.s2;
             HorizontalLayout {
                 padding-left: 12px;
@@ -226,7 +247,7 @@ export component MainWindow inherits Window {
         HorizontalLayout {
             vertical-stretch: 1;
             for b in left-bars: BarView {
-                edge: 2;
+                edge: BarEdge.left;
                 data: b;
                 hidden: root.fullscreen;
             }
@@ -288,13 +309,13 @@ export component MainWindow inherits Window {
                 }
             }
             for b in right-bars: BarView {
-                edge: 3;
+                edge: BarEdge.right;
                 data: b;
                 hidden: root.fullscreen;
             }
         }
         for b in bottom-bars: BarView {
-            edge: 1;
+            edge: BarEdge.bottom;
             data: b;
             hidden: root.fullscreen;
         }
@@ -310,7 +331,7 @@ export component MainWindow inherits Window {
     }
 
     if auto-left-on && !fullscreen: AutoBar {
-        edge: 2;
+        edge: BarEdge.left;
         data: auto-left;
         win-w: root.width;
         win-h: root.height;
@@ -320,7 +341,7 @@ export component MainWindow inherits Window {
         area-h: ch;
     }
     if auto-right-on && !fullscreen: AutoBar {
-        edge: 3;
+        edge: BarEdge.right;
         data: auto-right;
         win-w: root.width;
         win-h: root.height;
@@ -330,7 +351,7 @@ export component MainWindow inherits Window {
         area-h: ch;
     }
     if auto-top-on && !fullscreen: AutoBar {
-        edge: 0;
+        edge: BarEdge.top;
         data: auto-top;
         win-w: root.width;
         win-h: root.height;
@@ -340,7 +361,7 @@ export component MainWindow inherits Window {
         area-h: ch;
     }
     if auto-bottom-on && !fullscreen: AutoBar {
-        edge: 1;
+        edge: BarEdge.bottom;
         data: auto-bottom;
         win-w: root.width;
         win-h: root.height;
@@ -350,11 +371,57 @@ export component MainWindow inherits Window {
         area-h: ch;
     }
 
+    // compact mode: the title bar slides down from the top edge
+    if title-auto: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: Metrics.title-h;
+        property <bool> hovering: reveal.has-hover || bar.hovered;
+        property <bool> keep;
+        changed hovering => { if hovering { keep = true; } }
+        Timer {
+            interval: Metrics.panel-grace;
+            running: keep && !hovering;
+            triggered => { keep = false; }
+        }
+        property <bool> shown: hovering || keep;
+        reveal := TouchArea {
+            y: root.win-maximized ? 0px : 2px;
+            height: max(2px, cy - self.y);
+        }
+        Hole {
+            name: "title";
+            on: bar.visible;
+            hx: 0;
+            hy: 0;
+            hw: root.width;
+            hh: max(0px, bar.y + bar.height);
+        }
+        bar := TitleBar {
+            y: shown ? 0px : -self.height;
+            visible: shown || self.y > -self.height;
+            animate y { duration: Theme.anim; easing: ease-out; }
+            title: root.win-title;
+            maximized: root.win-maximized;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: #00000080;
+        }
+    }
+    if custom-frame && !fullscreen && !win-maximized: WindowGrips {
+        win-w: root.width;
+        win-h: root.height;
+        top: title-auto ? 2px : Metrics.resize-grip;
+    }
+
     // Click anywhere outside an open menu closes it.
-    if Overlay.menu-open || Overlay.about-open || Overlay.dl-open || Overlay.tab-menu-id >= 0: TouchArea {
+    if Overlay.menu-open || Overlay.about-open || Overlay.dl-open || Overlay.ext-open || Overlay.ext-popup-open || Overlay.tab-menu-id >= 0 || Overlay.page-menu-open: TouchArea {
         clicked => {
+            Overlay.page-menu-open = false;
             Overlay.menu-open = false;
             Overlay.dl-open = false;
+            Overlay.ext-open = false;
+            Overlay.ext-popup-open = false;
             Overlay.about-open = false;
             Overlay.tab-menu-id = -1;
             if Overlay.cmd-open {
@@ -366,10 +433,10 @@ export component MainWindow inherits Window {
 
     // Center search bar: appears over the page for a new tab, Ctrl+L or a click on the
     // address, and goes away when accepted, on Esc or a click elsewhere.
-    property <int> cmd-rows: min(Bridge.suggestions.length, 8);
+    property <int> cmd-rows: Bridge.suggestions.length;
     // grows with the page area (half of it, 640..960px) so it does not look lost on a big screen
-    property <bool> cmd-big: cw >= 1400px;
-    property <length> cmd-w: min(cw - 32px, clamp(cw * 0.5, 640px, 960px));
+    property <bool> cmd-big: cw >= Metrics.search-big-from;
+    property <length> cmd-w: min(cw - 32px, clamp(cw * 0.5, Metrics.search-min, Metrics.search-max));
     property <length> cmd-row: cmd-big ? 44px : 38px;
     property <length> cmd-in: cmd-big ? 56px : 44px;
     property <length> cmd-x: cx + (cw - cmd-w) / 2;
@@ -426,6 +493,7 @@ export component MainWindow inherits Window {
                         single-line: true;
                         color: Theme.text;
                         selection-background-color: Theme.s3;
+                        selection-foreground-color: Theme.text;
                         font-size: cmd-big ? Theme.font-size + 6px : Theme.font-size + 3px;
                         text <=> Overlay.cmd-text;
                         init => {
@@ -486,9 +554,8 @@ export component MainWindow inherits Window {
             if cmd-rows > 0: VerticalLayout {
                 padding-top: 4px;
                 for s[i] in Bridge.suggestions: Rectangle {
-                    visible: i < cmd-rows;
-                    height: i < cmd-rows ? cmd-row : 0px;
-                    border-radius: 6px;
+                    height: cmd-row;
+                    border-radius: Metrics.r-small;
                     background: i == Overlay.sugg-index ? Theme.s3 : sta.has-hover ? Theme.s2 : transparent;
                     sta := TouchArea {
                         clicked => { go(s.url); }
@@ -541,11 +608,11 @@ export component MainWindow inherits Window {
     }
 
     // Main menu
-    property <length> menu-w: 240px;
-    property <length> menu-h: 13 * 30px + 3 * 9px + 8px;
+    property <length> menu-w: Metrics.menu-w;
+    property <length> menu-h: Bridge.menu-rows.length * Metrics.menu-row + Bridge.menu-gaps * Metrics.menu-gap + 2 * Metrics.menu-pad;
     // menus stay inside the window (a short window would cut off their last rows)
-    property <length> menu-top: max(4px, min(Overlay.menu-y, root.height - menu-h - 4px));
-    property <length> menu-left: max(4px, Overlay.menu-x - menu-w);
+    property <length> menu-top: max(Metrics.edge, min(Overlay.menu-y, root.height - menu-h - Metrics.edge));
+    property <length> menu-left: max(Metrics.edge, Overlay.menu-x - menu-w);
     Hole {
         name: "menu";
         on: Overlay.menu-open;
@@ -560,125 +627,240 @@ export component MainWindow inherits Window {
         width: menu-w;
         height: menu-h;
         VerticalLayout {
-            padding: 4px;
-            MenuRow { label: "새 탭"; keys: "Ctrl+T"; clicked => { Overlay.menu-open = false; Bridge.menu("newtab"); } }
-            MenuRow { label: "닫은 탭 다시 열기"; keys: "Ctrl+Shift+T"; clicked => { Overlay.menu-open = false; Bridge.menu("reopen"); } }
-            Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.border; } }
-            MenuRow { label: "다운로드"; keys: "Ctrl+J"; clicked => { Overlay.menu-open = false; Bridge.menu("downloads"); } }
-            MenuRow { label: "찾기"; keys: "Ctrl+F"; clicked => { Overlay.menu-open = false; Bridge.menu("find"); } }
-            MenuRow { label: "개발자 도구"; keys: "F12"; clicked => { Overlay.menu-open = false; Bridge.menu("devtools"); } }
-            Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.border; } }
-            MenuRow { label: Bridge.compact ? "컴팩트 모드 끄기" : "컴팩트 모드 (막대 숨기기)"; keys: "Ctrl+Alt+C"; clicked => { Overlay.menu-open = false; Bridge.menu("compact"); } }
-            MenuRow { label: Bridge.tabs-top ? "탭을 옆으로 (사이드바)" : "탭을 위로"; clicked => { Overlay.menu-open = false; Bridge.menu("tabside"); } }
-            MenuRow { label: "전체 화면"; keys: "F11"; clicked => { Overlay.menu-open = false; Bridge.menu("fullscreen"); } }
-            Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.border; } }
-            MenuRow { label: "사용 방법"; keys: "F1"; clicked => { Overlay.menu-open = false; Bridge.menu("help"); } }
-            MenuRow { label: "설정"; clicked => { Overlay.menu-open = false; Bridge.menu("settings"); } }
-            MenuRow { label: "UI 팩 폴더 열기"; clicked => { Overlay.menu-open = false; Bridge.menu("packdir"); } }
-            MenuRow { label: "AxNox Browser 정보"; clicked => { Overlay.menu-open = false; Overlay.about-open = true; } }
-            MenuRow { label: "종료"; clicked => { Overlay.menu-open = false; Bridge.menu("quit"); } }
+            padding: Metrics.menu-pad;
+            for m[i] in Bridge.menu-rows: VerticalLayout {
+                if m.gap: Rectangle {
+                    height: Metrics.menu-gap;
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+                }
+                MenuRow {
+                    label: m.label;
+                    keys: m.keys;
+                    clicked => {
+                        Overlay.menu-open = false;
+                        Bridge.menu-pick(i);
+                    }
+                }
+            }
         }
     }
 
     // Tab context menu
-    property <length> tmenu-w: 200px;
-    property <bool> tmenu-pinned: Overlay.tab-menu-pinned;
-    property <bool> tmenu-grouped: Overlay.tab-menu-grouped;
-    property <length> tmenu-h: ((tmenu-pinned ? 4 : 3) + 2 + (tmenu-grouped ? 1 : 0)) * 30px + 8px + 60px;
-    property <length> tmenu-top: max(4px, min(Overlay.tab-menu-y, root.height - tmenu-h - 4px));
+    property <length> tmenu-w: Metrics.tab-menu-w;
+    property <length> tmenu-h: Bridge.tab-menu-rows.length * Metrics.menu-row + 2 * Metrics.menu-pad;
+    property <length> tmenu-left: max(Metrics.edge, min(Overlay.tab-menu-x, root.width - tmenu-w - Metrics.edge));
+    property <length> tmenu-top: max(Metrics.edge, min(Overlay.tab-menu-y, root.height - tmenu-h - Metrics.edge));
     Hole {
         name: "tabmenu";
         on: Overlay.tab-menu-id >= 0;
-        hx: min(Overlay.tab-menu-x, root.width - tmenu-w - 4px);
+        hx: tmenu-left;
         hy: tmenu-top;
         hw: tmenu-w;
         hh: tmenu-h;
     }
     if Overlay.tab-menu-id >= 0: Popup {
-        x: min(Overlay.tab-menu-x, root.width - tmenu-w - 4px);
+        x: tmenu-left;
         y: tmenu-top;
         width: tmenu-w;
         height: tmenu-h;
         VerticalLayout {
-            padding: 4px;
-            MenuRow {
-                label: tmenu-pinned ? "Space에서 빼기" : "Space에 저장";
+            padding: Metrics.menu-pad;
+            for m[i] in Bridge.tab-menu-rows: MenuRow {
+                label: m.label;
+                keys: m.keys;
                 clicked => {
-                    Bridge.pin-tab(Overlay.tab-menu-id, !tmenu-pinned);
-                    Overlay.tab-menu-id = -1;
-                }
-            }
-            MenuRow {
-                label: "오른쪽에 나란히";
-                keys: "Ctrl+Alt+\\";
-                clicked => {
-                    Bridge.tab-split(Overlay.tab-menu-id, "right");
-                    Overlay.tab-menu-id = -1;
-                }
-            }
-            MenuRow {
-                label: "아래에 나란히";
-                keys: "Ctrl+Alt+-";
-                clicked => {
-                    Bridge.tab-split(Overlay.tab-menu-id, "down");
-                    Overlay.tab-menu-id = -1;
-                }
-            }
-            MenuRow {
-                label: Overlay.tab-menu-floating ? "브라우저로 돌려놓기" : "떠 있는 창으로 보기";
-                clicked => {
-                    Bridge.tab-split(Overlay.tab-menu-id, "float");
-                    Overlay.tab-menu-id = -1;
-                }
-            }
-            MenuRow {
-                label: "PIP로 보기";
-                keys: "Ctrl+Alt+P";
-                clicked => {
-                    Bridge.tab-split(Overlay.tab-menu-id, "pip");
-                    Overlay.tab-menu-id = -1;
-                }
-            }
-            if tmenu-grouped: MenuRow {
-                label: "나누기 풀기";
-                keys: "Ctrl+Alt+U";
-                clicked => {
-                    Bridge.tab-split(Overlay.tab-menu-id, "ungroup");
-                    Overlay.tab-menu-id = -1;
-                }
-            }
-            MenuRow {
-                label: "새로 고침";
-                clicked => {
-                    Bridge.activate-tab(Overlay.tab-menu-id);
-                    Bridge.reload();
-                    Overlay.tab-menu-id = -1;
-                }
-            }
-            MenuRow {
-                label: tmenu-pinned ? "잠재우기" : "탭 닫기";
-                keys: "Ctrl+W";
-                clicked => {
-                    Bridge.close-tab(Overlay.tab-menu-id);
-                    Overlay.tab-menu-id = -1;
-                }
-            }
-            if tmenu-pinned: MenuRow {
-                label: "Space에서 삭제";
-                clicked => {
-                    Bridge.remove-tab(Overlay.tab-menu-id);
+                    Bridge.tab-menu-pick(Overlay.tab-menu-id, i);
                     Overlay.tab-menu-id = -1;
                 }
             }
         }
     }
 
+    // Right-click menu of a page
+    property <bool> pmenu-on: Overlay.page-menu-open;
+    changed pmenu-on => {
+        if !pmenu-on {
+            Bridge.page-menu-closed();
+        }
+    }
+    property <length> pmenu-w: Metrics.page-menu-w;
+    property <length> pmenu-h: Bridge.page-menu-rows.length * Metrics.menu-row + Bridge.page-menu-gaps * Metrics.menu-gap + 2 * Metrics.menu-pad;
+    // to the right of and below the pointer, or flipped when there is no room
+    property <length> pmenu-left: max(Metrics.edge, Overlay.page-menu-x + pmenu-w + Metrics.edge > root.width ? Overlay.page-menu-x - pmenu-w : Overlay.page-menu-x);
+    property <length> pmenu-top: max(Metrics.edge, Overlay.page-menu-y + pmenu-h + Metrics.edge > root.height ? min(Overlay.page-menu-y - pmenu-h, root.height - pmenu-h - Metrics.edge) : Overlay.page-menu-y);
+    Hole {
+        name: "pagemenu";
+        on: Overlay.page-menu-open;
+        hx: pmenu-left;
+        hy: pmenu-top;
+        hw: pmenu-w;
+        hh: pmenu-h;
+    }
+    if Overlay.page-menu-open: Popup {
+        x: pmenu-left;
+        y: pmenu-top;
+        width: pmenu-w;
+        height: pmenu-h;
+        pmenu-keys := FocusScope {
+            init => { self.focus(); }
+            key-pressed(e) => {
+                if e.text == Key.Escape {
+                    Overlay.page-menu-open = false;
+                    return accept;
+                }
+                if e.text == Key.UpArrow || e.text == Key.DownArrow || e.text == Key.Return || e.text == " " {
+                    Bridge.page-menu-key(e.text == Key.UpArrow ? "up" : e.text == Key.DownArrow ? "down" : "enter");
+                    return accept;
+                }
+                reject
+            }
+        }
+        VerticalLayout {
+            padding: Metrics.menu-pad;
+            for m[i] in Bridge.page-menu-rows: VerticalLayout {
+                if m.gap: Rectangle {
+                    height: Metrics.menu-gap;
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+                }
+                MenuRow {
+                    label: m.label;
+                    keys: m.keys;
+                    off: m.off;
+                    selected: Overlay.page-menu-sel == i;
+                    hovered => { Overlay.page-menu-sel = i; }
+                    clicked => { Bridge.page-menu-pick(i); }
+                }
+            }
+        }
+    }
+
+    // Find in page (drawn here when the engine has no bar of its own)
+    property <length> find-w: 360px;
+    property <length> find-h: 44px;
+    property <length> find-left: max(Metrics.edge, Overlay.find-x - find-w);
+    property <length> find-top: Overlay.find-y;
+    property <bool> find-on: Overlay.find-open;
+    changed find-on => {
+        if !find-on {
+            Bridge.find-closed();
+        }
+    }
+    Hole {
+        name: "find";
+        on: Overlay.find-open;
+        hx: find-left;
+        hy: find-top;
+        hw: find-w;
+        hh: find-h;
+    }
+    if Overlay.find-open: Popup {
+        x: find-left;
+        y: find-top;
+        width: find-w;
+        height: find-h;
+        background: Theme.s1;
+        TouchArea { }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 6px;
+            spacing: 4px;
+            Path {
+                width: 16px;
+                height: 16px;
+                y: (parent.height - self.height) / 2;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: Icons.search;
+                stroke: Theme.text3;
+                stroke-width: 2px;
+                fill: transparent;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                fti := TextInput {
+                    x: 6px;
+                    width: parent.width - 6px;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    single-line: true;
+                    color: Theme.text;
+                    selection-background-color: Theme.s3;
+                    selection-foreground-color: Theme.text;
+                    font-size: Theme.font-size;
+                    text <=> Overlay.find-text;
+                    init => {
+                        self.focus();
+                        self.select-all();
+                    }
+                    property <int> refocus: Overlay.find-focus;
+                    changed refocus => {
+                        self.focus();
+                        self.select-all();
+                    }
+                    edited => { Bridge.find-changed(self.text); }
+                    accepted => { Bridge.find-step(true); }
+                    key-pressed(e) => {
+                        if e.text == Key.Escape {
+                            Overlay.find-open = false;
+                            return accept;
+                        }
+                        if e.text == Key.Return && e.modifiers.shift {
+                            Bridge.find-step(false);
+                            return accept;
+                        }
+                        if e.text == Key.F3 {
+                            Bridge.find-step(!e.modifiers.shift);
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+                if fti.text == "": Text {
+                    x: 6px;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    text: "페이지에서 찾기";
+                    color: Theme.text3;
+                    font-size: Theme.font-size;
+                }
+            }
+            Text {
+                vertical-alignment: center;
+                text: Overlay.find-count;
+                color: Overlay.find-count == "0/0" ? Theme.text3 : Theme.text2;
+                font-size: Theme.font-size - 1px;
+            }
+            Rectangle { width: 4px; }
+            SmallButton {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.chevron-up;
+                clicked => { Bridge.find-step(false); }
+            }
+            SmallButton {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.chevron-down;
+                clicked => { Bridge.find-step(true); }
+            }
+            SmallButton {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.close;
+                clicked => { Overlay.find-open = false; }
+            }
+        }
+    }
+
     // Downloads panel
-    property <length> dl-w: 360px;
-    property <int> dl-rows: min(6, max(1, Bridge.downloads.length));
-    property <length> dl-h: 40px + dl-rows * 54px + 8px + 40px;
-    property <length> dl-left: max(4px, min(Overlay.dl-x - dl-w, root.width - dl-w - 4px));
-    property <length> dl-top: min(Overlay.dl-y, max(4px, root.height - dl-h - 4px));
+    property <length> dl-w: Metrics.dl-w;
+    property <int> dl-rows: min(Metrics.dl-rows, max(1, Bridge.downloads.length));
+    property <length> dl-h: Metrics.dl-head + dl-rows * Metrics.dl-row + Metrics.dl-line + Metrics.dl-foot + 2 * Metrics.menu-pad + 4px;
+    property <length> dl-left: max(Metrics.edge, min(Overlay.dl-x - dl-w, root.width - dl-w - Metrics.edge));
+    property <length> dl-top: min(Overlay.dl-y, max(Metrics.edge, root.height - dl-h - Metrics.edge));
     Hole {
         name: "downloads";
         on: Overlay.dl-open;
@@ -696,7 +878,7 @@ export component MainWindow inherits Window {
         VerticalLayout {
             padding: 4px;
             HorizontalLayout {
-                height: 36px;
+                height: Metrics.dl-head;
                 padding-left: 10px;
                 padding-right: 2px;
                 Text {
@@ -714,7 +896,7 @@ export component MainWindow inherits Window {
                 }
             }
             if Bridge.downloads.length == 0: Text {
-                height: 54px;
+                height: Metrics.dl-row;
                 text: "다운로드한 파일이 없습니다";
                 color: Theme.text3;
                 font-size: Theme.font-size;
@@ -722,31 +904,119 @@ export component MainWindow inherits Window {
                 vertical-alignment: center;
             }
             if Bridge.downloads.length > 0: ScrollView {
-                height: dl-rows * 54px;
-                content-height: Bridge.downloads.length * 54px;
+                height: dl-rows * Metrics.dl-row;
+                content-height: Bridge.downloads.length * Metrics.dl-row;
                 content-width: self.visible-width;
                 for d[i] in Bridge.downloads: DownloadRow {
-                    y: i * 54px;
+                    y: i * Metrics.dl-row;
                     width: parent.width;
                     d: d;
                 }
             }
-            Rectangle { height: 8px; Rectangle { y: 4px; height: 1px; background: Theme.border; } }
+            Rectangle { height: Metrics.dl-line; Rectangle { y: (parent.height - self.height) / 2; height: 1px; background: Theme.border; } }
             HorizontalLayout {
-                height: 32px;
+                height: Metrics.dl-foot;
                 spacing: 4px;
                 MenuRow {
                     horizontal-stretch: 1;
                     label: "다운로드 폴더 열기";
-                    clicked => { Bridge.download("dir", 0); }
+                    clicked => { Bridge.download(DlCmd.open-dir, 0); }
                 }
                 MenuRow {
                     width: 110px;
                     label: "목록 비우기";
-                    clicked => { Bridge.download("clear", 0); }
+                    clicked => { Bridge.download(DlCmd.clear, 0); }
                 }
             }
         }
+    }
+
+    // Extension list (behind the toolbar button)
+    property <int> ext-shown: min(Metrics.ext-rows, Bridge.extensions.length);
+    property <length> ext-list-h: ext-shown * Metrics.ext-row + Metrics.menu-gap + Metrics.menu-row + 2 * Metrics.menu-pad;
+    property <length> ext-left: max(Metrics.edge, min(Overlay.ext-x - Metrics.ext-w, root.width - Metrics.ext-w - Metrics.edge));
+    property <length> ext-top: min(Overlay.ext-y, max(Metrics.edge, root.height - ext-list-h - Metrics.edge));
+    Hole {
+        name: "extlist";
+        on: Overlay.ext-open;
+        hx: ext-left;
+        hy: ext-top;
+        hw: Metrics.ext-w;
+        hh: ext-list-h;
+    }
+    if Overlay.ext-open: Popup {
+        x: ext-left;
+        y: ext-top;
+        width: Metrics.ext-w;
+        height: ext-list-h;
+        TouchArea { }
+        VerticalLayout {
+            padding: Metrics.menu-pad;
+            ScrollView {
+                height: ext-shown * Metrics.ext-row;
+                content-height: Bridge.extensions.length * Metrics.ext-row;
+                content-width: self.visible-width;
+                for e[i] in Bridge.extensions: Rectangle {
+                    y: i * Metrics.ext-row;
+                    width: parent.width;
+                    height: Metrics.ext-row;
+                    border-radius: Metrics.r-small;
+                    background: eta.pressed ? Theme.s3 : eta.has-hover ? Theme.s2 : transparent;
+                    eta := TouchArea {
+                        clicked => { Bridge.extension(i); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 10px;
+                        Rectangle {
+                            width: 20px;
+                            if e.has-icon: Image {
+                                width: 20px;
+                                height: 20px;
+                                source: e.icon;
+                                image-fit: contain;
+                                image-rendering: smooth;
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            text: e.name;
+                            color: Theme.text;
+                            font-size: Theme.font-size;
+                        }
+                    }
+                }
+            }
+            Rectangle { height: Metrics.menu-gap; Rectangle { height: 1px; background: Theme.border; } }
+            MenuRow {
+                label: "확장 프로그램 관리";
+                clicked => { Bridge.extension(-1); }
+            }
+        }
+    }
+
+    // An extension's popup: the frame; Rust puts its page inside.
+    property <length> extp-w: min(Overlay.ext-w + 2px, root.width - 2 * Metrics.edge);
+    property <length> extp-h: min(Overlay.ext-h + 2px, root.height - 2 * Metrics.edge);
+    property <length> extp-left: max(Metrics.edge, min(Overlay.ext-x - extp-w, root.width - extp-w - Metrics.edge));
+    property <length> extp-top: max(Metrics.edge, min(Overlay.ext-y, root.height - extp-h - Metrics.edge));
+    Hole {
+        name: "extpopup";
+        on: Overlay.ext-popup-open;
+        hx: extp-left;
+        hy: extp-top;
+        hw: extp-w;
+        hh: extp-h;
+    }
+    if Overlay.ext-popup-open: Popup {
+        x: extp-left;
+        y: extp-top;
+        width: extp-w;
+        height: extp-h;
+        TouchArea { }
     }
 
     // About: version, Slint attribution (Slint royalty-free license), open-source notices.
@@ -772,14 +1042,14 @@ export component MainWindow inherits Window {
             padding: 18px;
             spacing: 8px;
             Text {
-                text: "AxNox Browser";
+                text: Bridge.app-name;
                 color: Theme.text;
                 font-size: 18px;
                 font-weight: 600;
                 horizontal-alignment: center;
             }
             Text {
-                text: "버전 " + Bridge.version + " · 웹 엔진: Microsoft Edge WebView2";
+                text: "버전 " + Bridge.version + " · 웹 엔진: " + Bridge.engine-name;
                 color: Theme.text3;
                 font-size: Theme.small;
                 horizontal-alignment: center;
@@ -793,7 +1063,7 @@ export component MainWindow inherits Window {
                 MenuRow {
                     width: 150px;
                     label: "오픈소스 고지 보기";
-                    clicked => { Bridge.menu("notices"); }
+                    clicked => { Bridge.open-notices(); }
                 }
                 MenuRow {
                     width: 80px;

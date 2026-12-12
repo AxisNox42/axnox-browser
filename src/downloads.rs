@@ -183,10 +183,20 @@ pub struct List {
 }
 
 impl List {
-    /// After loading: anything that was still running when the app closed has stopped.
+    /// After loading: anything that was still running when the app closed has stopped, unless
+    /// its file is there in full (the engine finished it without telling us).
     pub fn loaded(mut self) -> List {
         for r in &mut self.items {
             if r.state.active() {
+                let len = std::fs::metadata(&r.path).ok().filter(|m| m.is_file()).map(|m| m.len());
+                if let (Some(len), Some(t)) = (len, r.total) {
+                    if len == t && t > 0 {
+                        r.state = State::Done;
+                        r.received = t;
+                        r.reason.clear();
+                        continue;
+                    }
+                }
                 r.state = State::Failed;
                 r.reason = "앱이 닫혀 중단됨".into();
             }
@@ -381,6 +391,16 @@ mod tests {
         assert_eq!(back.get(1).unwrap().state, State::Failed);
         assert_eq!(back.get(2).unwrap().reason, "앱이 닫혀 중단됨");
         assert_eq!(back.get(3).unwrap().state, State::Done);
+        // a "running" one whose file is complete on disk finished after all
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("done.bin");
+        std::fs::write(&f, [1u8; 10]).unwrap();
+        let mut l = List::default();
+        l.add(Record { id: 5, path: f.to_string_lossy().into(), total: Some(10), state: State::Running, ..Default::default() });
+        l.add(Record { id: 6, path: f.to_string_lossy().into(), total: Some(99), state: State::Running, ..Default::default() });
+        let back = l.loaded();
+        assert_eq!(back.get(5).unwrap().state, State::Done);
+        assert_eq!(back.get(6).unwrap().state, State::Failed);
         // old or partial files still load
         let partial: List = serde_json::from_str(r#"{"items":[{"id":7,"path":"a.zip"}]}"#).unwrap();
         assert_eq!(partial.items[0].state, State::Running);

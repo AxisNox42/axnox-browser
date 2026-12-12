@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>확장 프로그램</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  html { color-scheme: dark; }
+  html, body { user-select: text; -webkit-user-select: text; }
+  main { max-width: 720px; margin: 0 auto; padding: 40px 24px 80px; display: grid; gap: 24px; }
+  header { display: flex; align-items: center; gap: 12px; }
+  h1 { font-size: 22px; font-weight: 600; flex: 1; }
+  h2 { font-size: 13px; font-weight: 600; color: var(--text-2); margin-bottom: 8px; }
+  .card { padding: 4px 18px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-height: 64px; padding: 10px 0; }
+  .row + .row { border-top: 1px solid var(--border); }
+  .row .t { flex: 1 1 220px; min-width: 0; }
+  .row .t b { font-weight: 600; }
+  .row .t small { display: block; color: var(--text-3); font-size: 12px; }
+  .ico { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: var(--r-m); background: var(--s3); color: var(--text-2); font-weight: 700; }
+  .ico img { width: 32px; height: 32px; object-fit: contain; }
+  .ico.img { background: none; }
+  .off .t, .off .ico { opacity: .6; }
+  .link { color: var(--text-2); text-decoration: underline; text-underline-offset: 2px; font-size: 12px; }
+  .link:hover { color: var(--text); }
+  .toggle { width: 36px; height: 20px; border-radius: 20px; background: var(--s3); border: 1px solid var(--border-strong); position: relative; transition: background .25s var(--ease); flex: none; }
+  .toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text-2); transition: transform .25s var(--ease), background .25s var(--ease); }
+  .toggle.on { background: var(--text); border-color: var(--text); }
+  .toggle.on::after { transform: translateX(16px); background: var(--bg); }
+  .empty, .note { color: var(--text-3); font-size: 13px; padding: 14px 0; }
+  .note { padding: 0; }
+  #message { color: var(--text-2); font-size: 13px; }
+  #message.err { color: var(--danger); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  dialog { margin: auto; width: min(440px, calc(100vw - 32px)); padding: 22px; border: 1px solid var(--border); border-radius: var(--r-l); background: var(--s1); color: var(--text); }
+  dialog::backdrop { background: var(--scrim); }
+  dialog h3 { font-size: 16px; font-weight: 600; }
+  dialog p { color: var(--text-2); font-size: 13px; margin-top: 6px; }
+  dialog ul { margin: 12px 0 0; padding: 12px 14px 12px 30px; background: var(--s2); border-radius: var(--r-m); font-size: 13px; max-height: 40vh; overflow: auto; }
+  dialog .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>확장 프로그램</h1>
+    <button class="btn sm primary" id="store">웹 스토어 열기</button>
+    <button class="btn sm" id="file">내 파일로 추가</button>
+  </header>
+  <p id="message" role="status" hidden></p>
+  <section id="haveBox">
+    <h2>설치됨</h2>
+    <div class="card" id="have"></div>
+  </section>
+  <section id="offerBox">
+    <h2>추천</h2>
+    <div class="card" id="offers"></div>
+  </section>
+  <p class="note">웹 스토어에서 마음에 드는 확장을 열고 <b>Lepton에 추가</b>를 누르세요. 일부 기능은 Chrome과 다르게 동작할 수 있습니다.</p>
+</main>
+<dialog id="ask">
+  <h3 id="askName"></h3>
+  <p id="askFrom"></p>
+  <ul id="askCan"></ul>
+  <div class="acts">
+    <button class="btn sm" id="no">취소</button>
+    <button class="btn sm primary" id="yes">추가</button>
+  </div>
+</dialog>
+<script src="extensions.js"></script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-use axnox_browser::history::{inline_completion, Suggestion};
+use lepton::history::{inline_completion, Suggestion};
 
 fn list(urls: &[&str]) -> Vec<Suggestion> {
     urls.iter().map(|u| Suggestion { url: u.to_string(), title: String::new() }).collect()

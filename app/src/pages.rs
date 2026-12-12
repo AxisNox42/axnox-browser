@@ -1,23 +1,35 @@
-//! Internal pages (`axnox://newtab`, `axnox://settings`). WebView2 can't load a custom scheme
-//! directly, so wry serves them at `https://axnox.localhost/…`; the address bar shows `axnox://…`.
+//! Internal pages (`lepton://newtab`, `lepton://settings`). WebView2 can't load a custom scheme
+//! directly, so wry serves them at `https://lepton.localhost/…`; the address bar shows `lepton://…`.
+//! Addresses from the AxNox Browser days (`axnox://…`, saved sessions, history) still open.
 use std::borrow::Cow;
-use wry::http::{header::CONTENT_TYPE, Request, Response};
+use http::{header::CONTENT_TYPE, Request, Response};
 
-pub const SCHEME: &str = "axnox";
+pub const SCHEME: &str = "lepton";
 #[cfg(not(target_os = "macos"))]
-pub const ORIGIN: &str = "https://axnox.localhost/";
+pub const ORIGIN: &str = "https://lepton.localhost/";
 /// WebKit loads the custom scheme itself.
 #[cfg(target_os = "macos")]
-pub const ORIGIN: &str = "axnox://localhost/";
-pub const NEWTAB: &str = "axnox://newtab";
+pub const ORIGIN: &str = "lepton://localhost/";
+/// How the browser's own pages start in the address bar.
+pub const PREFIX: &str = "lepton://";
+/// The same before the rename.
+const OLD_PREFIX: &str = "axnox://";
+#[cfg(not(target_os = "macos"))]
+const OLD_ORIGIN: &str = "https://axnox.localhost/";
+#[cfg(target_os = "macos")]
+const OLD_ORIGIN: &str = "axnox://localhost/";
+pub const NEWTAB: &str = "lepton://newtab";
+pub const SETTINGS: &str = "lepton://settings";
 /// First-run setup, opened once after install (and from Settings > 시작).
-pub const WELCOME: &str = "axnox://welcome";
+pub const WELCOME: &str = "lepton://welcome";
 /// How-to pages with pictures (menu › 사용 방법, F1).
-pub const HELP: &str = "axnox://help";
+pub const HELP: &str = "lepton://help";
+
+pub const EXTENSIONS: &str = "lepton://extensions";
 
 /// What to give the web view for a URL the user (or the app) wants to open.
 pub fn to_load(url: &str) -> String {
-    match url.strip_prefix("axnox://") {
+    match url.strip_prefix(PREFIX).or_else(|| url.strip_prefix(OLD_PREFIX)) {
         Some(rest) => format!("{ORIGIN}{rest}"),
         None => url.to_string(),
     }
@@ -25,10 +37,14 @@ pub fn to_load(url: &str) -> String {
 
 /// What to show in the address bar and store for a URL the web view reports.
 pub fn to_display(url: &str) -> String {
-    match url.strip_prefix(ORIGIN) {
-        Some(rest) => format!("axnox://{}", rest.trim_end_matches('/')),
+    match url.strip_prefix(ORIGIN).or_else(|| url.strip_prefix(OLD_ORIGIN)).or_else(|| url.strip_prefix(OLD_PREFIX)) {
+        Some(rest) => format!("{PREFIX}{}", rest.trim_end_matches('/')),
         None => url.to_string(),
     }
+}
+
+pub fn is_internal(url: &str) -> bool {
+    url.starts_with(PREFIX) || url.starts_with(OLD_PREFIX)
 }
 
 pub fn is_newtab(url: &str) -> bool {
@@ -37,30 +53,91 @@ pub fn is_newtab(url: &str) -> bool {
 
 pub fn serve(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let path = req.uri().path().trim_start_matches('/');
-    let (body, mime): (&'static [u8], &str) = match path {
-        "" | "newtab" => (include_bytes!("../pages/newtab.html"), "text/html; charset=utf-8"),
-        "settings" => (include_bytes!("../pages/settings.html"), "text/html; charset=utf-8"),
-        "welcome" => (include_bytes!("../pages/welcome.html"), "text/html; charset=utf-8"),
-        "welcome.js" => (include_bytes!("../pages/welcome.js"), "text/javascript; charset=utf-8"),
-        "settings.js" => (include_bytes!("../pages/settings.js"), "text/javascript; charset=utf-8"),
-        "base.css" => (include_bytes!("../pages/base.css"), "text/css; charset=utf-8"),
-        "help" => (include_bytes!("../pages/help.html"), "text/html; charset=utf-8"),
-        "help.js" => (include_bytes!("../pages/help.js"), "text/javascript; charset=utf-8"),
-        "guide/tour-1.webp" => (include_bytes!("../pages/guide/tour-1.webp"), "image/webp"),
-        "guide/tour-2.webp" => (include_bytes!("../pages/guide/tour-2.webp"), "image/webp"),
-        "guide/tour-3.webp" => (include_bytes!("../pages/guide/tour-3.webp"), "image/webp"),
-        "guide/tour-4.webp" => (include_bytes!("../pages/guide/tour-4.webp"), "image/webp"),
-        "guide/tour-5.webp" => (include_bytes!("../pages/guide/tour-5.webp"), "image/webp"),
-        "guide/help-tabmenu.webp" => (include_bytes!("../pages/guide/help-tabmenu.webp"), "image/webp"),
-        "guide/help-menu.webp" => (include_bytes!("../pages/guide/help-menu.webp"), "image/webp"),
-        "guide/help-settings.webp" => (include_bytes!("../pages/guide/help-settings.webp"), "image/webp"),
-        _ => {
-            return Response::builder()
-                .status(404)
-                .header(CONTENT_TYPE, "text/plain; charset=utf-8")
-                .body(Cow::Borrowed("없는 페이지".as_bytes()))
-                .unwrap_or_default()
-        }
+    if path == "app.js" {
+        let js = app_js().into_bytes();
+        return Response::builder().header(CONTENT_TYPE, "text/javascript; charset=utf-8").body(Cow::Owned(js)).unwrap_or_default();
+    }
+    let Some((name, body)) = FILES.iter().find(|(name, _)| *name == path || (name.strip_suffix(".html") == Some(path))) else {
+        return Response::builder()
+            .status(404)
+            .header(CONTENT_TYPE, "text/plain; charset=utf-8")
+            .body(Cow::Borrowed("없는 페이지".as_bytes()))
+            .unwrap_or_default();
     };
-    Response::builder().header(CONTENT_TYPE, mime).body(Cow::Borrowed(body)).unwrap_or_default()
+    let mime = match name.rsplit('.').next() {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        _ => "image/webp",
+    };
+    Response::builder().header(CONTENT_TYPE, mime).body(Cow::Borrowed(*body)).unwrap_or_default()
+}
+
+macro_rules! files {
+    ($($name:literal),* $(,)?) => { &[$(($name, include_bytes!(concat!("../pages/", $name)) as &[u8])),*] };
+}
+
+/// Everything the internal pages are made of (`x.html` is served as `x`).
+const FILES: &[(&str, &[u8])] = files![
+    "newtab.html",
+    "settings.html",
+    "settings.js",
+    "welcome.html",
+    "welcome.js",
+    "help.html",
+    "help.js",
+    "extensions.html",
+    "extensions.js",
+    "base.css",
+    "guide/tour-1.webp",
+    "guide/tour-2.webp",
+    "guide/tour-3.webp",
+    "guide/tour-4.webp",
+    "guide/tour-5.webp",
+    "guide/help-tabmenu.webp",
+    "guide/help-menu.webp",
+    "guide/help-settings.webp",
+];
+
+/// `app.js`: what the pages need to know from the app — search engines, shortcuts, limits.
+/// `pages/app.js` is a copy for looking at the pages in a plain browser (kept current by a test).
+pub fn app_js() -> String {
+    use lepton::{keys, layout, omnibox};
+    let engines: Vec<_> = omnibox::ENGINES
+        .iter()
+        .map(|e| serde_json::json!({ "name": e.name, "template": e.template, "host": e.icon_hosts[0] }))
+        .collect();
+    let labels = |mac: bool| -> serde_json::Map<String, serde_json::Value> {
+        keys::BINDINGS.iter().map(|b| (b.id.to_string(), b.label(mac).into())).collect()
+    };
+    let data = serde_json::json!({
+        "engines": engines,
+        "keys": labels(false),
+        "keysMac": labels(true),
+        "side": { "min": layout::SIDE_MIN, "max": layout::SIDE_MAX, "size": layout::SIDE_SIZE },
+    });
+    format!("{APP_JS_HEAD}const AXNOX = {};\n{APP_JS_TAIL}", serde_json::to_string_pretty(&data).unwrap_or_default())
+}
+
+const APP_JS_HEAD: &str = "// Made by the app (app/src/pages.rs): search engines, shortcuts and limits the pages share.\n";
+const APP_JS_TAIL: &str = r#"AXNOX.key = (id) => (/Mac/.test(navigator.platform) ? AXNOX.keysMac : AXNOX.keys)[id] ?? id;
+// <kbd data-key="new-tab"></kbd> shows that shortcut
+document.addEventListener("DOMContentLoaded", () => {
+  for (const el of document.querySelectorAll("[data-key]")) el.textContent = AXNOX.key(el.dataset.key);
+});
+"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_copy_of_app_js_is_current() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("pages/app.js");
+        let have = std::fs::read_to_string(&file).unwrap_or_default().replace("\r\n", "\n");
+        if have != app_js() {
+            std::fs::write(&file, app_js()).unwrap();
+            panic!("pages/app.js was out of date: written again, run the test once more");
+        }
+    }
 }

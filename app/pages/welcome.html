@@ -149,7 +149,7 @@
 <body>
 <header>
   <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 6 L11 12 L5 18 M12 6 L18 12 L12 18"/></svg></span>
-  <span class="name">AxNox Browser</span>
+  <span class="name">Lepton</span>
   <span class="gap"></span>
   <button class="btn ghost sm" id="skip">건너뛰기</button>
 </header>
@@ -180,7 +180,7 @@
         </button>
       </div>
       <div class="card">
-        <div class="row"><div class="t">컴팩트 모드<small>막대를 숨겨 페이지를 넓게 씁니다. 창 가장자리에 마우스를 대면 나옵니다 (Ctrl+Alt+C)</small></div>
+        <div class="row"><div class="t">컴팩트 모드<small>막대를 숨겨 페이지를 넓게 씁니다. 창 가장자리에 마우스를 대면 나옵니다 (<span data-key="compact"></span>)</small></div>
           <button class="toggle" id="compact" aria-label="컴팩트 모드"></button></div>
       </div>
     </section>
@@ -207,7 +207,7 @@
 
     <section class="step" data-i="3">
       <div class="kicker">처음 설정</div>
-      <h1>링크를 AxNox Browser로 열까요?</h1>
+      <h1>링크를 Lepton로 열까요?</h1>
       <p class="lead">기본 브라우저로 정하면 메일·메신저 같은 다른 앱에서 누른 링크가 여기서 열립니다. Windows가 직접 고르게 하므로, 버튼을 누르면 Windows 기본 앱 화면이 열리고 거기서 '기본값으로 설정'을 누르면 됩니다.</p>
       <div class="state"><span class="dot" id="defDot"></span><span id="defState">확인하는 중…</span></div>
       <button class="btn" id="makeDefault">기본 브라우저로 설정</button>
@@ -232,19 +232,19 @@
       <h1>이것만 알면 됩니다</h1>
       <p class="lead">주소와 검색은 창 가운데 뜨는 검색바에서 합니다. 탭을 페이지 가장자리로 끌면 화면이 나뉩니다.</p>
       <div class="keys">
-        <div><span>새 탭 · 검색</span><kbd>Ctrl+T</kbd></div>
-        <div><span>지금 주소 고치기</span><kbd>Ctrl+L</kbd></div>
-        <div><span>닫은 탭 다시 열기</span><kbd>Ctrl+Shift+T</kbd></div>
-        <div><span>컴팩트 모드</span><kbd>Ctrl+Alt+C</kbd></div>
-        <div><span>오른쪽에 나란히</span><kbd>Ctrl+Alt+\</kbd></div>
-        <div><span>영상 PIP</span><kbd>Ctrl+Alt+P</kbd></div>
-        <div><span>다운로드</span><kbd>Ctrl+J</kbd></div>
-        <div><span>설정</span><kbd>Ctrl+,</kbd></div>
-        <div><span>전체 화면</span><kbd>F11</kbd></div>
-        <div><span>사용 방법</span><kbd>F1</kbd></div>
+        <div><span>새 탭 · 검색</span><kbd data-key="new-tab"></kbd></div>
+        <div><span>지금 주소 고치기</span><kbd data-key="address"></kbd></div>
+        <div><span>닫은 탭 다시 열기</span><kbd data-key="reopen"></kbd></div>
+        <div><span>컴팩트 모드</span><kbd data-key="compact"></kbd></div>
+        <div><span>오른쪽에 나란히</span><kbd data-key="split-right"></kbd></div>
+        <div><span>영상 PIP</span><kbd data-key="pip"></kbd></div>
+        <div><span>다운로드</span><kbd data-key="downloads"></kbd></div>
+        <div><span>설정</span><kbd data-key="settings"></kbd></div>
+        <div><span>전체 화면</span><kbd data-key="fullscreen"></kbd></div>
+        <div><span>사용 방법</span><kbd data-key="help"></kbd></div>
         <div><span>메뉴·창 닫기</span><kbd>Esc</kbd></div>
       </div>
-      <p class="note">모양을 더 바꾸고 싶으면 설정 › UI 팩 폴더에 <code>layout.json</code>·<code>theme.json</code>을 넣으세요. 이 화면은 설정 › 시작 › 처음 설정에서, 그림이 있는 사용 방법은 메뉴(⋯) › 사용 방법이나 <kbd>F1</kbd>로 다시 볼 수 있습니다.</p>
+      <p class="note">모양을 더 바꾸고 싶으면 설정 › UI 팩 폴더에 <code>layout.json</code>·<code>theme.json</code>을 넣으세요. 이 화면은 설정 › 시작 › 처음 설정에서, 그림이 있는 사용 방법은 메뉴(⋯) › 사용 방법이나 <kbd data-key="help"></kbd>로 다시 볼 수 있습니다.</p>
     </section>
   </main>
 </div></div>
@@ -259,6 +259,7 @@
     <button class="btn primary" id="next">다음</button>
   </div>
 </footer>
+<script src="app.js"></script>
 <script src="welcome.js"></script>
 </body>
 </html>

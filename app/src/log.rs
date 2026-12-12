@@ -1,23 +1,24 @@
 //! A tiny log file (`<data>/browser.log`, last run only) and a panic hook that writes to it,
 //! since a windows-subsystem app has no console.
 use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::fs::File;
+use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
-static PATH: OnceLock<PathBuf> = OnceLock::new();
+static FILE: OnceLock<Mutex<File>> = OnceLock::new();
 
 pub fn init(data: &Path) {
     let _ = std::fs::create_dir_all(data);
-    let p = data.join("browser.log");
-    let _ = std::fs::write(&p, "");
-    let _ = PATH.set(p);
+    if let Ok(f) = File::create(data.join(lepton::store::files::LOG)) {
+        let _ = FILE.set(Mutex::new(f));
+    }
     std::panic::set_hook(Box::new(|info| line(&format!("PANIC {info}"))));
 }
 
 pub fn line(msg: &str) {
-    if let Some(p) = PATH.get() {
-        if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(p) {
-            let _ = writeln!(f, "{msg}");
-        }
+    if let Some(f) = FILE.get() {
+        // a panic while writing must not silence the log
+        let mut f = f.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = writeln!(f, "{msg}");
     }
 }

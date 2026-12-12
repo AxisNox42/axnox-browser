@@ -17,7 +17,7 @@ fn pipe_name(data: &Path) -> String {
     for b in data.to_string_lossy().to_lowercase().bytes() {
         h = (h ^ b as u64).wrapping_mul(0x100000001b3);
     }
-    format!(r"\\.\pipe\axnox-browser-{h:016x}")
+    format!(r"\\.\pipe\lepton-{h:016x}")
 }
 
 /// Sends `urls` to a browser already running on `data`. True: it took them, so exit.

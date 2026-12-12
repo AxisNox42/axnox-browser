@@ -1,13 +1,27 @@
-//! One web page per tab. 0.1.0 only has the Windows (WebView2) implementation; macOS and
-//! Linux get their own file here later with the same `Page` surface.
+//! One web page per tab, behind the same `Page` surface on every engine:
+//! - Windows, default: WebView2 (the system's Edge engine)
+//! - Windows, `--features cef`: CEF shipped with the app (every process is `lepton.exe`)
+//! - macOS: WKWebView
 #[cfg(windows)]
+pub mod dialogs;
+#[cfg(all(windows, not(feature = "cef")))]
 pub mod downloads;
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "cef")))]
 pub mod profile;
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "cef")))]
 mod windows;
-#[cfg(windows)]
+#[cfg(all(windows, not(feature = "cef")))]
 pub use windows::*;
+#[cfg(all(windows, feature = "cef"))]
+#[path = "cef/downloads.rs"]
+pub mod downloads;
+#[cfg(all(windows, feature = "cef"))]
+#[path = "cef/profile.rs"]
+pub mod profile;
+#[cfg(all(windows, feature = "cef"))]
+mod cef;
+#[cfg(all(windows, feature = "cef"))]
+pub use self::cef::*;
 #[cfg(target_os = "macos")]
 #[path = "../mac/downloads.rs"]
 pub mod downloads;

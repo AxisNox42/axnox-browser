@@ -1,4 +1,4 @@
-// AxNox Browser: tell the app when a form has unsent input, so the tab is never put to sleep.
+// Lepton: tell the app when a form has unsent input, so the tab is never put to sleep.
 (() => {
   if (window.top !== window) return;
   let dirty = false;

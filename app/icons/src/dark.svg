@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Lepton icon (dark monochrome): dark hexagon with bright outline & white/silver spark -->
+  <g transform="translate(512 512) scale(1.1) translate(-512 -512)">
+    <path d="M 464 78 C 494 61 530 61 560 78 L 866 254 C 896 271 914 303 914 337 L 914 687 C 914 721 896 753 866 770 L 560 946 C 530 963 494 963 464 946 L 158 770 C 128 753 110 721 110 687 L 110 337 C 110 303 128 271 158 254 Z" fill="#141518" stroke="#e8e7e2" stroke-width="32"/>
+  </g>
+  <g transform="translate(512 512) scale(1.1440000000000002) translate(-512 -512)">
+    <path d="M 268 268 C 396 392 534 392 772 232 C 564 434 434 564 268 736 C 392 526 392 396 268 268 Z" fill="#ffffff"/>
+    <path d="M 756 756 C 628 632 490 632 252 792 C 460 590 590 460 756 288 C 632 498 632 628 756 756 Z" fill="#9ea2ad"/>
+  </g>
+</svg>

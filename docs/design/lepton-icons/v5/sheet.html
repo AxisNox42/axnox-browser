@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Lepton Icons v5 — 샤프 · 하이테크 엠블럼</title>
+<style>
+  body { margin: 0; font: 14px "Segoe UI", sans-serif; background: #fff; }
+  .panel { padding: 18px 24px; }
+  .dark { background: #202020; color: #ddd; }
+  .light { background: #f3f3f3; color: #222; }
+  .row { display: flex; align-items: center; gap: 22px; height: 118px; }
+  .header { height: 32px; font-size: 12px; opacity: 0.65; }
+  .label { width: 240px; flex-shrink: 0; }
+  .cell { display: flex; align-items: center; justify-content: center; width: 100px; }
+</style>
+</head>
+<body>
+<div class="panel dark" id="dark"></div>
+<div class="panel light" id="light"></div>
+<script>
+const icons = [
+  {
+    name: "V5-1 타일 없는 분할 스파크",
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path d="M 164 164 C 344 336 536 336 860 120 C 572 396 396 572 164 812 C 336 520 336 344 164 164 Z" fill="#f0bd65"/><path d="M 860 860 C 680 688 488 688 164 904 C 452 628 628 452 860 212 C 688 504 688 680 860 860 Z" fill="#3a3d46"/></svg>`
+  },
+  {
+    name: "V5-2 블랙 육각 + 순백/살구 스파크",
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path d="M 464 78 C 494 61 530 61 560 78 L 866 254 C 896 271 914 303 914 337 L 914 687 C 914 721 896 753 866 770 L 560 946 C 530 963 494 963 464 946 L 158 770 C 128 753 110 721 110 687 L 110 337 C 110 303 128 271 158 254 Z" fill="#141518" stroke="#353840" stroke-width="20"/><path d="M 276 276 C 400 396 534 396 764 240 C 562 436 436 562 276 728 C 396 524 396 400 276 276 Z" fill="#f7f7f8"/><path d="M 748 748 C 624 628 490 628 260 784 C 462 588 588 462 748 296 C 628 500 628 624 748 748 Z" fill="#ffd28a"/></svg>`
+  },
+  {
+    name: "V5-3 정밀 광학 타원 + 살구 축",
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><rect x="64" y="64" width="896" height="896" rx="220" fill="#141518" stroke="#353840" stroke-width="20"/><rect x="492" y="180" width="40" height="664" rx="20" fill="#ffd28a"/><rect x="180" y="492" width="664" height="40" rx="20" fill="#ffd28a"/><path d="M 758 266 C 836 344 794 516 664 646 C 534 776 362 818 284 740 C 206 662 248 490 378 360 C 508 230 680 188 758 266 Z M 684 340 C 640 296 520 330 426 424 C 332 518 298 638 342 682 C 386 726 506 692 600 598 C 694 504 728 384 684 340 Z" fill="#f7f7f8" fill-rule="evenodd"/></svg>`
+  },
+  {
+    name: "V5-4 화이트 육각 + 블랙 샤프 마크",
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><path d="M 464 78 C 494 61 530 61 560 78 L 866 254 C 896 271 914 303 914 337 L 914 687 C 914 721 896 753 866 770 L 560 946 C 530 963 494 963 464 946 L 158 770 C 128 753 110 721 110 687 L 110 337 C 110 303 128 271 158 254 Z" fill="#f4f3ef" stroke="#18191d" stroke-width="28"/><path d="M 272 344 C 388 412 480 444 512 444 C 544 444 636 412 752 344 C 668 456 592 520 568 560 C 548 594 544 676 544 776 C 544 798 530 812 512 812 C 494 812 480 798 480 776 C 480 676 476 594 456 560 C 432 520 356 456 272 344 Z" fill="#141518"/><path d="M 512 206 L 560 286 L 512 366 L 464 286 Z" fill="#e5a944"/></svg>`
+  }
+];
+const sizes = [96, 48, 32, 24, 16];
+function render(containerId, title) {
+  const el = document.getElementById(containerId);
+  let html = `<div class="row header"><div class="label">${title}</div>${sizes.map(s => `<div class="cell">${s}px</div>`).join("")}</div>`;
+  for (const ic of icons) {
+    html += `<div class="row"><div class="label">${ic.name}</div>${sizes.map(s => `<div class="cell">${ic.svg.replace('<svg ', `<svg width="${s}" height="${s}" `)}</div>`).join("")}</div>`;
+  }
+  el.innerHTML = html;
+}
+render("dark", "Dark (#202020)");
+render("light", "Light (#f3f3f3)");
+</script>
+</body>
+</html>

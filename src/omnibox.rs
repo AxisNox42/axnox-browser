@@ -6,7 +6,7 @@ use std::net::Ipv4Addr;
 /// Characters kept as-is in a search query; everything else is percent-encoded.
 const QUERY: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~').remove(b'(').remove(b')');
 
-const SCHEMES: [&str; 5] = ["http", "https", "file", "axnox", "about"];
+const SCHEMES: [&str; 6] = ["http", "https", "file", "lepton", "axnox", "about"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchEngine {
@@ -15,9 +15,24 @@ pub struct SearchEngine {
     pub template: String,
 }
 
+/// A search engine the settings offer. `icon_hosts`: sites whose favicon stands for it.
+pub struct Engine {
+    pub name: &'static str,
+    pub template: &'static str,
+    pub icon_hosts: &'static [&'static str],
+}
+
+/// The first one is the default.
+pub const ENGINES: &[Engine] = &[
+    Engine { name: "Google", template: "https://www.google.com/search?q={q}", icon_hosts: &["google.com"] },
+    Engine { name: "Naver", template: "https://search.naver.com/search.naver?query={q}", icon_hosts: &["search.naver.com", "naver.com"] },
+    Engine { name: "DuckDuckGo", template: "https://duckduckgo.com/?q={q}", icon_hosts: &["duckduckgo.com"] },
+    Engine { name: "Bing", template: "https://www.bing.com/search?q={q}", icon_hosts: &["bing.com"] },
+];
+
 impl SearchEngine {
-    pub fn google() -> Self {
-        SearchEngine { name: "Google".into(), template: "https://www.google.com/search?q={q}".into() }
+    pub fn built_in(e: &Engine) -> Self {
+        SearchEngine { name: e.name.into(), template: e.template.into() }
     }
     pub fn search_url(&self, query: &str) -> String {
         self.template.replace("{q}", &utf8_percent_encode(query, QUERY).to_string())
@@ -26,7 +41,7 @@ impl SearchEngine {
 
 impl Default for SearchEngine {
     fn default() -> Self {
-        SearchEngine::google()
+        SearchEngine::built_in(&ENGINES[0])
     }
 }
 

@@ -10,14 +10,55 @@ use windows::Win32::UI::Shell::{
     AT_URLPROTOCOL, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The name Windows shows in Settings > Default apps.
-pub const APP: &str = "AxNox Browser";
-const CLIENT: &str = r"Software\Clients\StartMenuInternet\AxNox Browser";
+pub const APP: &str = lepton::APP_NAME;
+const CLIENT: &str = r"Software\Clients\StartMenuInternet\Lepton";
+/// The registration from before the rename (AxNox Browser), replaced by this one.
+const OLD_CLIENT: &str = r"Software\Clients\StartMenuInternet\AxNox Browser";
+// The link types keep their AxNox Browser ids: Windows remembers the chosen default by them.
 const URL_PROGID: &str = "AxNoxBrowserURL";
 const HTML_PROGID: &str = "AxNoxBrowserHTML";
 const FILE_TYPES: [&str; 5] = [".htm", ".html", ".shtml", ".xht", ".xhtml"];
 const URL_TYPES: [&str; 2] = ["http", "https"];
+
+/// Index of the exe's icon resource the registration shows (the chosen app icon).
+static ICON: AtomicUsize = AtomicUsize::new(0);
+
+/// Uses icon `index` from now on, and rewrites an existing registration to show it.
+pub fn set_icon(index: usize) {
+    if ICON.swap(index, Ordering::Relaxed) == index && index == 0 {
+        return;
+    }
+    if registered() {
+        if let Err(e) = register() {
+            crate::log::line(&e);
+        }
+    }
+}
+
+/// True when the registration is this exe's (a test copy elsewhere must not take it over).
+fn registered() -> bool {
+    let mut buf = [0u16; 1024];
+    let mut len = (buf.len() * 2) as u32;
+    let ok = unsafe {
+        windows::Win32::System::Registry::RegGetValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(format!(r"{CLIENT}\shell\open\command")),
+            PCWSTR::null(),
+            windows::Win32::System::Registry::RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut len),
+        )
+        .is_ok()
+    };
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(0);
+    let cmd = String::from_utf16_lossy(&buf[..end]);
+    let Ok(exe) = std::env::current_exe() else { return false };
+    ok && cmd.trim().trim_matches('"').eq_ignore_ascii_case(&exe.display().to_string())
+}
 
 fn set(key: &str, name: Option<&str>, value: &str) -> Result<(), String> {
     let data: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
@@ -40,8 +81,8 @@ pub fn register() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = exe.display().to_string();
     let open = format!("\"{exe}\" \"%1\"");
-    let icon = format!("{exe},0");
-    for (progid, desc) in [(URL_PROGID, "AxNox Browser URL"), (HTML_PROGID, "AxNox Browser HTML 문서")] {
+    let icon = format!("{exe},{}", ICON.load(Ordering::Relaxed));
+    for (progid, desc) in [(URL_PROGID, "Lepton URL"), (HTML_PROGID, "Lepton HTML 문서")] {
         let k = format!(r"Software\Classes\{progid}");
         set(&k, None, desc)?;
         set(&format!(r"{k}\DefaultIcon"), None, &icon)?;
@@ -66,6 +107,15 @@ pub fn register() -> Result<(), String> {
         set(&format!(r"Software\Classes\{t}\OpenWithProgids"), Some(HTML_PROGID), "")?;
     }
     set(r"Software\RegisteredApplications", Some(APP), &cap)?;
+    // the old name's entry would list the app twice in Default apps
+    unsafe {
+        let _ = windows::Win32::System::Registry::RegDeleteKeyValueW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(r"Software\RegisteredApplications"),
+            &HSTRING::from(lepton::OLD_APP_NAME),
+        );
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(OLD_CLIENT));
+    }
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
     Ok(())
 }

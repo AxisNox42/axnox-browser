@@ -1,4 +1,4 @@
-use axnox_browser::history::*;
+use lepton::history::*;
 
 #[test]
 fn prefix_matches_host_without_scheme() {

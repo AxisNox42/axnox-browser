@@ -9,6 +9,8 @@ pub const LAYOUT_VERSION: u64 = 1;
 pub const MIN_BAR: u32 = 24;
 pub const MAX_BAR: u32 = 600;
 /// Width range of a side bar that holds the tab list (logical px).
+/// The tab sidebar's width: when nothing else says, and its limits when dragged.
+pub const SIDE_SIZE: u32 = 260;
 pub const SIDE_MIN: u32 = 180;
 pub const SIDE_MAX: u32 = 480;
 
@@ -73,6 +75,8 @@ pub enum Item {
     Menu,
     /// The downloads button (shown only once something was downloaded).
     Downloads,
+    /// The extensions button (shown only once one is installed).
+    Extensions,
 }
 
 impl Item {
@@ -88,6 +92,7 @@ impl Item {
             "spacer" => Item::Spacer,
             "menu" => Item::Menu,
             "downloads" => Item::Downloads,
+            "extensions" => Item::Extensions,
             _ => return None,
         })
     }
@@ -114,13 +119,14 @@ impl Layout {
     pub fn default_layout() -> Layout {
         Layout {
             left: vec![Bar {
-                size: 260,
+                size: SIDE_SIZE,
                 mode: BarMode::Fixed,
                 items: vec![
                     Item::Back,
                     Item::Forward,
                     Item::Reload,
                     Item::Spacer,
+                    Item::Extensions,
                     Item::Downloads,
                     Item::Menu,
                     Item::Address,
@@ -140,7 +146,7 @@ impl Layout {
                 Bar {
                     size: 42,
                     mode: BarMode::Fixed,
-                    items: vec![Item::Back, Item::Forward, Item::Reload, Item::Address, Item::Downloads, Item::Menu],
+                    items: vec![Item::Back, Item::Forward, Item::Reload, Item::Address, Item::Extensions, Item::Downloads, Item::Menu],
                 },
             ],
             ..Layout::default()
@@ -327,7 +333,7 @@ impl Row {
 }
 
 fn small(i: Item) -> bool {
-    matches!(i, Item::Back | Item::Forward | Item::Reload | Item::Panels | Item::Menu | Item::Downloads | Item::Spacer)
+    matches!(i, Item::Back | Item::Forward | Item::Reload | Item::Panels | Item::Menu | Item::Downloads | Item::Extensions | Item::Spacer)
 }
 
 /// How a bar's parts are laid out. A horizontal bar is one row; `newtab` right after `tabs`

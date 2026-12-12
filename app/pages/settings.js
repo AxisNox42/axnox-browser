@@ -1,10 +1,6 @@
 // Settings page: reads and writes settings through the app (IPC), no logic of its own.
-const ENGINES = {
-  Google: "https://www.google.com/search?q={q}",
-  Naver: "https://search.naver.com/search.naver?query={q}",
-  DuckDuckGo: "https://duckduckgo.com/?q={q}",
-  Bing: "https://www.bing.com/search?q={q}",
-};
+// AXNOX (app.js): search engines, limits and shortcuts, from the app
+const ENGINES = Object.fromEntries(AXNOX.engines.map((e) => [e.name, e.template]));
 const $ = (id) => document.getElementById(id);
 const TOGGLES = [["adblock", "adblock"], ["animations", "animations"], ["restore", "restore_session"], ["compact", "compact"], ["dlAsk", "download_ask"], ["floatConfine", "float_confine"], ["saveHistory", "save_history"]];
 const TRACKING_NOTES = {
@@ -16,7 +12,7 @@ const TRACKING_NOTES = {
 function showTrackingNote() { $("trackingNote").textContent = TRACKING_NOTES[$("tracking").value]; }
 let current = null;
 let engineIcons = {};
-const ENGINE_NAMES = [["Google", "Google"], ["Naver", "Naver"], ["DuckDuckGo", "DuckDuckGo"], ["Bing", "Bing"], ["custom", "직접 입력"]];
+const ENGINE_NAMES = [...AXNOX.engines.map((e) => [e.name, e.name]), ["custom", "직접 입력"]];
 
 // icon from the browser's favicon cache, else the first letter
 function engineIcon(v, label) {
@@ -34,7 +30,7 @@ function engineIcon(v, label) {
   return span;
 }
 
-let engineValue = "Google";
+let engineValue = AXNOX.engines[0].name;
 function showEngine(v) {
   engineValue = v;
   const label = ENGINE_NAMES.find(([k]) => k === v)?.[1] ?? v;
@@ -86,14 +82,15 @@ window.axnoxSettings = (data) => {
   }
   $("tracking").value = ["none", "basic", "strict"].includes(s.tracking) ? s.tracking : "balanced";
   showTrackingNote();
-  $("sideWidth").value = s.sidebar_width ?? 260;
+  $("sideWidth").value = s.sidebar_width ?? AXNOX.side.size;
   $("freeze").value = s.freeze_after_min;
   $("discard").value = s.discard_after_min;
   for (const [id, key] of TOGGLES) {
     $(id).classList.toggle("on", !!s[key]);
   }
+  showAppIcons(data.appIcons || []);
   $("defaultState").textContent = data.isDefault
-    ? "다른 앱에서 누른 링크가 AxNox Browser로 열립니다"
+    ? "다른 앱에서 누른 링크가 Lepton로 열립니다"
     : "누르면 Windows 기본 앱 설정이 열립니다. 거기서 '기본값으로 설정'을 누르세요";
   $("makeDefault").hidden = !!data.isDefault;
   $("packDir").textContent = data.packDir || "";
@@ -107,6 +104,31 @@ window.axnoxSettings = (data) => {
   }));
 };
 
+// built-in app icons, in the order of store::APP_ICONS
+const APP_ICONS = [["paper", "기본"], ["dark", "검정"], ["light", "흰색"]];
+function showAppIcons(urls) {
+  const box = $("appIcon");
+  box.replaceChildren(...APP_ICONS.map(([key, label], i) => {
+    const b = document.createElement("button");
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", String((current.app_icon || "paper") === key));
+    b.title = label;
+    if (urls[i]) {
+      const img = document.createElement("img");
+      img.src = urls[i];
+      img.alt = "";
+      b.append(img);
+    }
+    b.append(label);
+    b.onclick = () => {
+      current.app_icon = key;
+      for (const o of box.children) o.setAttribute("aria-checked", String(o === b));
+      save();
+    };
+    return b;
+  }));
+}
+
 let flash;
 function save() {
   if (!current) return;
@@ -117,7 +139,7 @@ function save() {
 }
 
 $("sideWidth").onchange = (e) => {
-  const n = Math.min(480, Math.max(180, Math.round(Number(e.target.value) || 260)));
+  const n = Math.min(AXNOX.side.max, Math.max(AXNOX.side.min, Math.round(Number(e.target.value) || AXNOX.side.size)));
   e.target.value = n;
   current.sidebar_width = n;
   save();
@@ -193,6 +215,9 @@ $("dlReset").onclick = () => send({ cmd: "reset_download_dir" });
 $("openPacks").onclick = () => send({ cmd: "open_packs" });
 $("makeDefault").onclick = () => send({ cmd: "default_browser" });
 $("welcome").onclick = () => { location.href = "welcome?from=settings"; };
+// only the Mac version has built-in blocking; on Windows it is an extension
+$("adblockRow").hidden = !/Mac/.test(navigator.platform);
+$("extensions").onclick = () => { location.href = "extensions"; };
 $("help").onclick = () => { location.href = "help"; };
 // back from Windows Settings: show whether it worked
 window.addEventListener("focus", () => send({ cmd: "settings_get" }));

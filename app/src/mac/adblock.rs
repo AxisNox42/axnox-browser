@@ -19,7 +19,7 @@ thread_local! {
     static WAITING: RefCell<Vec<Retained<WKUserContentController>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// `AxNox Browser.app/Contents/Resources/adblock` (next to `MacOS/`).
+/// `Lepton.app/Contents/Resources/adblock` (next to `MacOS/`).
 pub fn bundled_dir() -> Option<PathBuf> {
     let dir = std::env::current_exe().ok()?.parent()?.parent()?.join("Resources").join("adblock");
     dir.join("rules.json").is_file().then_some(dir)

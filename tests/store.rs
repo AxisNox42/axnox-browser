@@ -1,4 +1,4 @@
-use axnox_browser::store::*;
+use lepton::store::*;
 use std::fs;
 
 #[test]
@@ -127,7 +127,7 @@ fn old_files_follow_new_freeze_default_once() {
     let mut s: Settings = serde_json::from_str(r#"{"freeze_after_min":5}"#).unwrap();
     assert_eq!(s.defaults_rev, 0);
     assert!(s.upgrade());
-    assert_eq!((s.freeze_after_min, s.defaults_rev), (2, axnox_browser::store::DEFAULTS_REV));
+    assert_eq!((s.freeze_after_min, s.defaults_rev), (2, lepton::store::DEFAULTS_REV));
     // a value the user picked stays
     let mut s: Settings = serde_json::from_str(r#"{"freeze_after_min":9}"#).unwrap();
     assert!(s.upgrade());
@@ -181,4 +181,33 @@ fn new_page_settings_default_for_old_files() {
     assert!(s.save_history);
     // older users see the first-run page once too
     assert!(!s.welcome_done);
+}
+
+#[test]
+fn app_icon_names_map_to_exe_icon_order() {
+    use lepton::store::{app_icon_index, APP_ICONS};
+    assert_eq!(APP_ICONS[0], "paper", "the first icon is the default and the exe's main icon");
+    assert_eq!(app_icon_index("dark"), 1);
+    assert_eq!(app_icon_index("light"), 2);
+    assert_eq!(app_icon_index("rainbow"), 0, "unknown names fall back to the default");
+    // an old settings file without the field reads as the default
+    let s: lepton::store::Settings = serde_json::from_str("{}").unwrap();
+    assert_eq!(s.app_icon, "paper");
+}
+
+#[test]
+fn old_data_folder_moves_to_the_new_name_once() {
+    use lepton::store::move_old_dir;
+    use lepton::{APP_NAME, OLD_APP_NAME};
+    let t = tempfile::tempdir().unwrap();
+    std::fs::create_dir(t.path().join(OLD_APP_NAME)).unwrap();
+    std::fs::write(t.path().join(OLD_APP_NAME).join("settings.json"), "{}").unwrap();
+    let d = move_old_dir(t.path());
+    assert_eq!(d, t.path().join(APP_NAME));
+    assert!(d.join("settings.json").is_file());
+    assert!(!t.path().join(OLD_APP_NAME).exists());
+    // a later start: nothing to move, and a new old folder (an old copy run again) is left alone
+    std::fs::create_dir(t.path().join(OLD_APP_NAME)).unwrap();
+    assert_eq!(move_old_dir(t.path()), t.path().join(APP_NAME));
+    assert!(t.path().join(OLD_APP_NAME).exists());
 }

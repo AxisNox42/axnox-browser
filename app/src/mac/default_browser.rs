@@ -95,3 +95,6 @@ pub fn install_url_handler() {
         objc2::ffi::class_addMethod(cls, sel!(application:openURLs:), imp, c"v@:@@".as_ptr());
     }
 }
+
+/// Windows only: the registration shows the chosen app icon.
+pub fn set_icon(_index: usize) {}

@@ -1,4 +1,4 @@
-use axnox_browser::theme::*;
+use lepton::theme::*;
 
 #[test]
 fn partial_override_keeps_rest() {
@@ -43,4 +43,11 @@ fn v2_values() {
     assert_eq!(t.bg, Rgb(0x12, 0x13, 0x15));
     assert_eq!(t.text3, Rgb(0x90, 0x93, 0x9b));
     assert_eq!(t.radius, 8);
+}
+
+#[test]
+fn sizes_read_and_clamped() {
+    let (t, w) = parse_theme(r#"{"font-size":15,"tab-height":99,"gap":10,"animation-ms":0}"#);
+    assert_eq!((t.font_size, t.tab_height, t.gap, t.animation_ms), (15, 52, 10, 0));
+    assert_eq!(w.len(), 1);
 }

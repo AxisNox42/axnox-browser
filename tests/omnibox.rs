@@ -1,8 +1,8 @@
-use axnox_browser::omnibox::*;
+use lepton::omnibox::*;
 
 #[test]
 fn resolves() {
-    let g = SearchEngine::google();
+    let g = SearchEngine::default();
     assert_eq!(resolve_input("naver.com", &g), "https://naver.com/");
     assert_eq!(resolve_input("  https://a.com/x?y=1 ", &g), "https://a.com/x?y=1");
     assert_eq!(resolve_input("localhost:3000", &g), "http://localhost:3000/");
@@ -29,5 +29,5 @@ fn custom_engine() {
 
 #[test]
 fn empty_input_is_empty() {
-    assert_eq!(resolve_input("   ", &SearchEngine::google()), "");
+    assert_eq!(resolve_input("   ", &SearchEngine::default()), "");
 }

@@ -1,0 +1,311 @@
+//! Starting CEF, its message pump on the app's thread, engine options, and the renderer side
+//! (the same exe runs as a renderer: there it adds `window.ipc` and the page scripts).
+use cef::*;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// Unpacked extensions to load at start (Chromium takes them only then): (folder, id).
+static EXTENSIONS: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+
+thread_local! {
+    static ARGS: RefCell<Option<args::Args>> = const { RefCell::new(None) };
+    static PUMP: slint::Timer = slint::Timer::default();
+    static WORKING: Cell<bool> = const { Cell::new(false) };
+    /// When the pump timer fires next (None: not set).
+    static DUE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Longest wait between two rounds of engine work: CEF asks for work when it has some, and this
+/// catches what it forgets to ask for (its own advice: about 30 times a second).
+const PUMP_MAX: Duration = Duration::from_millis(33);
+
+/// Runs this process as an engine helper when it was started as one (`--type=renderer`,
+/// `gpu-process`, `utility`, …): returns its exit code. None: this is the browser itself.
+/// Must run first in `main`, before anything else touches the process.
+pub fn subprocess() -> Option<i32> {
+    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+    let args = args::Args::new();
+    let mut app = LeptonApp::new();
+    let code = execute_process(Some(args.as_main_args()), Some(&mut app), std::ptr::null_mut());
+    if code >= 0 {
+        return Some(code);
+    }
+    ARGS.with(|a| *a.borrow_mut() = Some(args));
+    None
+}
+
+/// Which extensions the engine loads this time: every one turned on in `extensions.json`.
+pub fn preload_extensions(data: &Path) {
+    let (list, _): (lepton::extensions::List, _) = lepton::store::load_json(&data.join(lepton::store::files::EXTENSIONS));
+    let v = list.on().filter(|r| r.dir.join("manifest.json").is_file()).map(|r| (r.dir.clone(), r.id.clone())).collect();
+    *EXTENSIONS.lock().unwrap() = v;
+}
+
+/// The ids loaded at start, all on.
+pub(crate) fn loaded_extensions() -> Vec<String> {
+    EXTENSIONS.lock().unwrap().iter().map(|(_, id)| id.clone()).collect()
+}
+
+pub(super) fn start(data: &Path) -> bool {
+    let Some(ok) = ARGS.with(|a| {
+        let a = a.borrow();
+        let args = a.as_ref()?;
+        let _ = std::fs::create_dir_all(data);
+        let s = |p: &Path| CefString::from(p.to_string_lossy().as_ref());
+        let settings = Settings {
+            no_sandbox: 1,
+            // the app's own arguments are links and our options: Chromium would open its own
+            // (hidden) windows for the links. Engine options come from browser_switches.
+            command_line_args_disabled: 1,
+            external_message_pump: 1,
+            multi_threaded_message_loop: 0,
+            root_cache_path: s(data),
+            cache_path: s(&data.join("Profile")),
+            log_file: s(&data.join("engine.log")),
+            log_severity: LogSeverity::ERROR,
+            locale: CefString::from("ko"),
+            accept_language_list: CefString::from("ko-KR,ko,en-US,en"),
+            persist_session_cookies: 1,
+            background_color: super::BACKGROUND,
+            ..Default::default()
+        };
+        let mut app = LeptonApp::new();
+        Some(initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) == 1)
+    }) else {
+        return false;
+    };
+    if ok {
+        super::scheme::register();
+        schedule(0);
+    }
+    ok
+}
+
+/// After every page is gone: lets the engine finish closing them, then stops it.
+pub fn finish() {
+    super::client::close_all();
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    while super::client::live() > 0 && std::time::Instant::now() < until {
+        do_message_loop_work();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    PUMP.with(|t| t.stop());
+    shutdown();
+}
+
+/// Engine work in `delay_ms` (0: as soon as the event loop is free).
+fn schedule(delay_ms: i64) {
+    let d = Duration::from_millis(delay_ms.max(0) as u64).min(PUMP_MAX);
+    let at = Instant::now() + d;
+    // the engine asks very often: a later request must not push back the one already set
+    if DUE.with(Cell::get).is_some_and(|due| due <= at) {
+        return;
+    }
+    DUE.with(|c| c.set(Some(at)));
+    PUMP.with(|t| t.start(slint::TimerMode::SingleShot, d, work));
+}
+
+fn work() {
+    DUE.with(|c| c.set(None));
+    // a dialog's own message loop can bring us back here while the engine is working
+    if WORKING.with(|w| w.replace(true)) {
+        schedule(0);
+        return;
+    }
+    do_message_loop_work();
+    WORKING.with(|w| w.set(false));
+    // the fallback round, unless the engine asked for an earlier one meanwhile
+    schedule(PUMP_MAX.as_millis() as i64);
+}
+
+/// Engine options for Lepton (the same ones WebView2 got, where Chromium has them).
+fn browser_switches(cl: &mut CommandLine) {
+    let add = |cl: &mut CommandLine, k: &str, v: Option<&str>| match v {
+        Some(v) => cl.append_switch_with_value(Some(&CefString::from(k)), Some(&CefString::from(v))),
+        None => cl.append_switch(Some(&CefString::from(k))),
+    };
+    // CEF puts its own list in --disable-features (things that break an embedded browser):
+    // replacing it crashes the engine at the first page, so ours goes after it
+    let ours = "Translate,OptimizationHints,OptimizationGuideModelDownloading,MediaRouter,DialMediaRouteProvider,InterestFeedContentSuggestions,AutofillServerCommunication";
+    let name = CefString::from("disable-features");
+    let cur = if cl.has_switch(Some(&name)) == 1 { CefString::from(&cl.switch_value(Some(&name))).to_string() } else { String::new() };
+    let all = if cur.is_empty() { ours.to_string() } else { format!("{cur},{ours}") };
+    add(cl, "disable-features", Some(&all));
+    add(cl, "disable-background-networking", None);
+    // Chromium must never open windows of its own (a start page, last session's windows):
+    // every page is one the app made
+    add(cl, "no-startup-window", None);
+    add(cl, "disable-session-crashed-bubble", None);
+    add(cl, "disable-component-update", None);
+    // tabs of the same site share one renderer
+    add(cl, "process-per-site", None);
+    let ext: Vec<String> = EXTENSIONS.lock().unwrap().iter().map(|(d, _)| d.to_string_lossy().into_owned()).collect();
+    if !ext.is_empty() {
+        add(cl, "load-extension", Some(&ext.join(",")));
+    }
+    // the test tools pass engine options the WebView2 way (debug port, muted sound): honour them
+    if let Ok(more) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+        for a in more.split_whitespace() {
+            let a = a.trim_start_matches("--");
+            match a.split_once('=') {
+                Some((k, v)) if k != "disable-features" => add(cl, k, Some(v)),
+                None if !a.is_empty() => add(cl, a, None),
+                _ => {}
+            }
+        }
+    }
+}
+
+wrap_app! {
+    struct LeptonApp;
+
+    impl App {
+        fn on_before_command_line_processing(&self, process_type: Option<&CefString>, command_line: Option<&mut CommandLine>) {
+            let browser = process_type.map(|t| t.to_string().is_empty()).unwrap_or(true);
+            if let (true, Some(cl)) = (browser, command_line) {
+                browser_switches(cl);
+            }
+        }
+
+        fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
+            Some(LeptonBrowserProcess::new())
+        }
+
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> {
+            Some(LeptonRenderer::new())
+        }
+    }
+}
+
+wrap_browser_process_handler! {
+    struct LeptonBrowserProcess;
+
+    impl BrowserProcessHandler {
+        fn on_schedule_message_pump_work(&self, delay_ms: i64) {
+            // may come from any engine thread: the timer lives on the app's thread
+            let _ = slint::invoke_from_event_loop(move || schedule(delay_ms));
+        }
+
+        fn default_client(&self) -> Option<Client> {
+            Some(Stray::new())
+        }
+    }
+}
+
+// A page Chromium made by itself (not through the app): hidden and closed at once.
+wrap_client! {
+    struct Stray;
+
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(StrayLife::new())
+        }
+    }
+}
+
+wrap_life_span_handler! {
+    struct StrayLife;
+
+    impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            let Some(b) = browser else { return };
+            crate::log::line("cef: closed a window Chromium opened by itself");
+            if let Some(h) = b.host() {
+                let w = h.window_handle();
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::ShowWindow(windows::Win32::Foundation::HWND(w.0 as *mut _), windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
+                }
+                h.close_browser(1);
+            }
+        }
+    }
+}
+
+// ---- renderer side (this exe started with --type=renderer) ----
+
+thread_local! {
+    /// Extra page script per browser (an extension popup's), by browser id.
+    static EXTRA: RefCell<std::collections::HashMap<i32, String>> = RefCell::new(Default::default());
+}
+
+wrap_render_process_handler! {
+    struct LeptonRenderer;
+
+    impl RenderProcessHandler {
+        fn on_browser_created(&self, browser: Option<&mut Browser>, extra_info: Option<&mut DictionaryValue>) {
+            let (Some(b), Some(x)) = (browser, extra_info) else { return };
+            let key = CefString::from("ext");
+            if x.has_key(Some(&key)) == 1 {
+                let js = CefString::from(&x.string(Some(&key))).to_string();
+                EXTRA.with(|e| e.borrow_mut().insert(b.identifier(), js));
+            }
+        }
+
+        fn on_browser_destroyed(&self, browser: Option<&mut Browser>) {
+            if let Some(b) = browser {
+                EXTRA.with(|e| e.borrow_mut().remove(&b.identifier()));
+            }
+        }
+
+        fn on_context_created(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, context: Option<&mut V8Context>) {
+            let (Some(b), Some(f), Some(ctx)) = (browser, frame, context) else { return };
+            let Some(global) = ctx.global() else { return };
+            // window.ipc.postMessage(text): what wry gave WebView2 pages
+            let mut handler = IpcHandler::new();
+            if let (Some(mut obj), Some(mut func)) = (
+                v8_value_create_object(None, None),
+                v8_value_create_function(Some(&CefString::from("postMessage")), Some(&mut handler)),
+            ) {
+                obj.set_value_bykey(Some(&CefString::from("postMessage")), Some(&mut func), V8Propertyattribute::default());
+                global.set_value_bykey(Some(&CefString::from("ipc")), Some(&mut obj), V8Propertyattribute::default());
+            }
+            let main = f.is_main() == 1;
+            let run = |code: &str| {
+                let mut ret = None;
+                let mut exc = None;
+                ctx.eval(Some(&CefString::from(code)), Some(&CefString::from("lepton://inject")), 0, Some(&mut ret), Some(&mut exc));
+            };
+            run(super::AUDIO_JS);
+            if main {
+                run(super::DIRTY_JS);
+                run(super::CANVAS_JS);
+                run(super::STORE_JS);
+                if let Some(js) = EXTRA.with(|e| e.borrow().get(&b.identifier()).cloned()) {
+                    run(&js);
+                }
+                // which process draws this page: for efficiency mode
+                if let Some(mut m) = process_message_create(Some(&CefString::from("pid"))) {
+                    if let Some(a) = m.argument_list() {
+                        a.set_int(0, std::process::id() as i32);
+                    }
+                    f.send_process_message(ProcessId::BROWSER, Some(&mut m));
+                }
+            }
+        }
+    }
+}
+
+wrap_v8_handler! {
+    struct IpcHandler;
+
+    impl V8Handler {
+        fn execute(&self, _name: Option<&CefString>, _object: Option<&mut V8Value>, arguments: Option<&[Option<V8Value>]>, _retval: Option<&mut Option<V8Value>>, _exception: Option<&mut CefString>) -> i32 {
+            let body = arguments
+                .and_then(|a| a.first().cloned().flatten())
+                .map(|v| CefString::from(&v.string_value()).to_string())
+                .unwrap_or_default();
+            let Some(ctx) = v8_context_get_current_context() else { return 1 };
+            let Some(f) = ctx.frame() else { return 1 };
+            if let Some(mut m) = process_message_create(Some(&CefString::from("ipc"))) {
+                if let Some(a) = m.argument_list() {
+                    a.set_string(0, Some(&CefString::from(body.as_str())));
+                    a.set_string(1, Some(&CefString::from(&f.url())));
+                }
+                f.send_process_message(ProcessId::BROWSER, Some(&mut m));
+            }
+            1
+        }
+    }
+}

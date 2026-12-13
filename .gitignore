@@ -5,3 +5,7 @@ target-cef/
 run-cef/
 run-cef-sb/
 dist-test/
+
+# test build folders
+t-*/
+proto/cef/dist*/

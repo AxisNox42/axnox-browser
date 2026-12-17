@@ -27,7 +27,9 @@ pub extern "system" fn RunWinMain(
         None => return run_fallback(),
     }
     webview::set_sandbox(sandbox_info);
-    match main() {
+    let r = main();
+    log::line("main returned");
+    match r {
         Ok(()) => 0,
         Err(_) => 1,
     }

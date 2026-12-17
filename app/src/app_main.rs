@@ -149,8 +149,9 @@ fn main() -> Result<(), slint::PlatformError> {
         .clone()
         .or_else(|| lepton::store::config_root().map(|r| lepton::store::move_old_dir(&r)))
         .unwrap_or_else(|| PathBuf::from("."));
-    // already running on this data folder: hand the links over and stop here
-    if single::hand_off(&data, &a.urls) {
+    // already running on this data folder (or still starting / closing): hand the links over
+    // and stop here
+    if single::claim(&data, &a.urls) {
         return Ok(());
     }
     let web_data = match &a.data_dir {
@@ -412,10 +413,30 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     slint::run_event_loop()?;
     log::line("event loop ended");
+    // a closed Lepton must really be gone soon: while this process lives it keeps the engine
+    // profile, and a link opened from another app then starts a Lepton whose engine can't start
+    #[cfg(windows)]
+    exit_watchdog();
+    let t = std::time::Instant::now();
     b.borrow_mut().shutdown();
+    log::line(&format!("app shutdown {} ms", t.elapsed().as_millis()));
     #[cfg(all(windows, feature = "cef"))]
     webview::finish();
+    log::line(&format!("engine stopped {} ms", t.elapsed().as_millis()));
     Ok(())
+}
+
+/// Ends the process if closing takes longer than this (what's left to save is saved by then).
+#[cfg(windows)]
+fn exit_watchdog() {
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(6);
+    std::thread::spawn(|| {
+        std::thread::sleep(LIMIT);
+        log::line("closing took too long: ending the process");
+        unsafe {
+            let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0);
+        }
+    });
 }
 
 fn tab_drag(d: DragData) -> events::TabDrag {

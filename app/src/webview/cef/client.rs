@@ -227,6 +227,8 @@ fn ipc(tab: &Rc<Cell<TabId>>, from: &str, body: String, ordinary: bool) {
     let from_internal = from.starts_with(pages::ORIGIN);
     if let Some(v) = body.strip_prefix("audible:") {
         send(tab, PageEv::Audible(v == "1"));
+    } else if let Some(n) = body.strip_prefix("painted:") {
+        send(tab, PageEv::Painted(n.parse().unwrap_or(0)));
     } else if body.starts_with("dirty:") {
         send(tab, PageEv::FormDirty(body == "dirty:1"));
     } else if let Some(cmd) = body.strip_prefix("pip:") {

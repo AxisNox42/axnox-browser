@@ -25,7 +25,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL, VK_MENU, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetParent, SetParent, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA,
+    DestroyWindow, GetParent, SetParent, SetWindowPos, ShowWindow, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNA,
 };
 
 /// Shown in the about window.
@@ -337,6 +337,24 @@ impl Page {
         self.visible.set(visible);
         unsafe {
             let _ = ShowWindow(self.hwnd(), if visible { SW_SHOWNA } else { SW_HIDE });
+        }
+    }
+
+    /// Shows the page outside the window's edge: it draws there, unseen, until [`Page::settle`].
+    /// (Under the last page it would still flash: the engine's first frame ignores the order.)
+    pub fn show_aside(&self) {
+        unsafe {
+            let _ = SetWindowPos(self.hwnd(), Some(HWND_BOTTOM), 20000, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        self.show(true);
+    }
+
+    /// Back to its place, drawn.
+    pub fn settle(&self) {
+        if let Some((x, y, ..)) = self.bounds {
+            unsafe {
+                let _ = SetWindowPos(self.hwnd(), None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
         }
     }
 

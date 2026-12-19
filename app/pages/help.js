@@ -6,7 +6,7 @@ const HELP = [
       { title: "Space에 저장", text: "자주 여는 사이트는 탭을 구분선 위 <b>Space</b>로 끌어 놓으세요. 다음에 켜도 늘 그 자리에 있고, 처음 누를 때까지는 불러오지 않아 가볍습니다.", img: "guide/tour-3.webp" },
       { title: "일회성 탭", text: "구분선 아래는 잠깐 보는 탭입니다. <b>↓ 탭 정리</b>를 누르면 한꺼번에 닫히고, 닫은 탭은 {reopen}로 되살릴 수 있어요." },
       { title: "탭 메뉴", text: "탭을 오른쪽 클릭하면 Space 저장, 나란히 보기, 떠 있는 창, PIP, 닫기가 나옵니다.", img: "guide/help-tabmenu.webp" },
-      { title: "Space 탭 닫기", text: "Space 탭의 X나 {close-tab}는 탭을 지우지 않고 잠재웁니다. 아예 빼려면 탭 메뉴의 <b>Space에서 삭제</b>를 쓰세요." },
+      { title: "Space 탭 닫기", text: "Space 탭의 X를 누르면 목록에서 빠집니다. {close-tab}는 지우지 않고 잠재웁니다. 잘못 뺐으면 {reopen}로 되살리세요." },
     ] },
   { id: "search", title: "검색과 주소", lead: "주소와 검색은 창 가운데 뜨는 검색바에서 합니다.",
     items: [

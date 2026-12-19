@@ -68,14 +68,16 @@ $path = (@("$cmake\Ninja", "$cmake\CMake\bin") | Where-Object { Test-Path $_ }) 
 # write the same deps\lepton.pdb at once (LNK1201 now and then)
 Invoke-Cargo 'build --release -p lepton-app --features cef --lib' $cefTarget @{ CEF_PATH = $cefBin; PATH = "$path;$env:PATH" }
 }
-foreach ($f in "$webTarget\release\lepton.exe", "$cefTarget\release\lepton.dll", "$cefTarget\release\lepton.exe") {
+foreach ($f in "$webTarget\release\lepton.exe", "$cefTarget\release\lepton.dll") {
   if (-not (Test-Path $f)) { throw "missing build output: $f" }
 }
 
 # 3. install folder
 $stage = "$Out\stage"
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-& "$PSScriptRoot\sandbox-bundle.ps1" -Cef $cef -Target "$cefTarget\release" -Out $stage
+& "$PSScriptRoot\sandbox-bundle.ps1" -Cef $cef -Target "$cefTarget\release" -Out $stage -ResFrom "$webTarget\release\lepton.exe"
+$got = (Get-Item "$stage\lepton.exe").VersionInfo.ProductVersion
+if ($got -ne $ver) { throw "lepton.exe says version $got, expected $ver" }
 Copy-Item "$webTarget\release\lepton.exe" "$stage\lepton-webview.exe" -Force
 & { $ErrorActionPreference = 'Continue'; python -I "$root\tools\notices.py" --cef --out "$stage\THIRD-PARTY-NOTICES.txt" }
 if ($LASTEXITCODE) { throw "notices failed" }

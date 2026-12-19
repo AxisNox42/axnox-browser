@@ -7,6 +7,7 @@
 # only; the engine (libcef.dll, *.pak, locales\, ...) is downloaded by the app (tools/engine-pack.ps1).
 # -WithEngine also copies the engine files next to them: the all-in-one dev bundle.
 param([Parameter(Mandatory)][string]$Cef, [Parameter(Mandatory)][string]$Target, [Parameter(Mandatory)][string]$Out,
+  [string]$ResFrom = '',   # exe to take icons/version from (default: <Target>\lepton.exe, which a --lib build leaves stale)
   [switch]$WithEngine)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -71,5 +72,5 @@ public static class ResSwap {
   }
 }
 "@
-$r = [ResSwap]::Run((Join-Path $Cef 'bootstrap.exe'), (Join-Path $Target 'lepton.exe'), (Join-Path $Out 'lepton.exe'))
+$r = [ResSwap]::Run((Join-Path $Cef 'bootstrap.exe'), $(if ($ResFrom) { $ResFrom } else { Join-Path $Target 'lepton.exe' }), (Join-Path $Out 'lepton.exe'))
 "lepton.exe: bootstrap resources $r"

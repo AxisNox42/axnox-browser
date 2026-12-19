@@ -238,7 +238,7 @@ component TabItem inherits Rectangle {
         }
         // Always there (hidden until hover) so moving onto it does not take it away: the tab's
         // own hover turns off while the pointer is over the button.
-        // on a saved Space tab the X puts the page to sleep; the tab stays
+        // on a saved Space tab too, the X takes the tab away (Ctrl+W puts it to sleep)
         // narrow top tabs: only the active one keeps its X, the rest keep room for the title
         if (!tab.pinned || vertical) && (vertical || active || root.width >= Metrics.tab-w-close): xb := IconButton {
             y: (parent.height - self.height) / 2;

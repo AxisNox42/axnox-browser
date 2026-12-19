@@ -249,7 +249,9 @@ impl Page {
                 let from = req.uri().to_string();
                 let from_internal = from.starts_with(pages::ORIGIN);
                 let body = req.into_body();
-                if body.starts_with("dirty:") {
+                if let Some(n) = body.strip_prefix("painted:") {
+                    push(Ev::Page(id, PageEv::Painted(n.parse().unwrap_or(0))));
+                } else if body.starts_with("dirty:") {
                     push(Ev::Page(id, PageEv::FormDirty(body == "dirty:1")));
                 } else if let Some(cmd) = body.strip_prefix("pip:") {
                     if let Some(m) = PipMsg::parse(cmd) {
@@ -349,6 +351,28 @@ impl Page {
 
     pub fn show(&self, visible: bool) {
         let _ = self.view.set_visible(visible);
+    }
+
+    /// Shows the page outside the window's edge: it draws there, unseen, until [`Page::settle`].
+    /// (Under the last page it would still flash: the engine's first frame ignores the order.)
+    pub fn show_aside(&self) {
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOSIZE};
+        use wry::WebViewExtWindows;
+        unsafe {
+            let _ = SetWindowPos(self.view.hwnd(), Some(HWND_BOTTOM), 20000, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+        self.show(true);
+    }
+
+    /// Back to its place, drawn.
+    pub fn settle(&self) {
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
+        use wry::WebViewExtWindows;
+        if let Some((x, y, ..)) = self.bounds {
+            unsafe {
+                let _ = SetWindowPos(self.view.hwnd(), None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
     }
 
     /// Cuts holes (page coordinates, physical pixels) where the chrome draws over the page.

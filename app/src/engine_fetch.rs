@@ -16,10 +16,19 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 /// of the WebView2 app doesn't fetch 130 MB unless a test points it at a server.
 pub fn wanted() -> bool {
     if cfg!(feature = "cef") {
-        return false;
+        return on_previous();
     }
     let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("lepton.dll"))).is_some_and(|p| p.is_file());
     beside || std::env::var_os("LEPTON_ENGINE_URL").is_some()
+}
+
+/// Set by the engine build at start: the engine version it actually runs on.
+pub const RUNNING_ENV: &str = "LEPTON_ENGINE_RUNNING";
+
+/// The engine build runs on the previous build of the same CEF release (after an engine rebuild,
+/// e.g. 158.0.7 → 158.0.7-codecs): fetch the new one in the background and offer a restart.
+pub fn on_previous() -> bool {
+    std::env::var(RUNNING_ENV).is_ok_and(|v| v != pkg::builtin().version)
 }
 
 /// Starts the background worker once (WebView2 build). Its progress arrives as `Ev::Engine`.
@@ -39,7 +48,10 @@ pub fn start() {
             let done = state == State::Ready;
             send(state);
             if done {
-                pkg::cleanup_old(&root, &m.version);
+                // the engine build still has the previous engine loaded: tidy it at the next start
+                if !cfg!(feature = "cef") {
+                    pkg::cleanup_old(&root, &m.version);
+                }
                 break;
             }
             // wait for the next try, or for "다시 받기"

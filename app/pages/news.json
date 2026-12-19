@@ -1,5 +1,45 @@
 [
   {
+    "version": "1.2.2",
+    "date": "2026-12-19",
+    "title": "탭 닫기와 탭 바꾸기를 고쳤어요",
+    "items": [
+      {
+        "kind": "fix",
+        "title": "Space 탭의 X로 탭이 빠져요",
+        "text": "Space 탭의 X를 누르면 잠들기만 하고 목록에 남던 것을 고쳤어요. 잘못 뺐으면 Ctrl+Shift+T로 되살릴 수 있고, 잠재우기만 하려면 Ctrl+W를 쓰세요.",
+        "before": "news/1.2.2-space-x-before.webp",
+        "after": "news/1.2.2-space-x-after.webp"
+      },
+      {
+        "kind": "fix",
+        "title": "탭을 바꿀 때 빈 바탕이 보이던 문제",
+        "text": "다음 페이지가 그려질 때까지 보던 페이지를 그대로 두어, 탭을 바꾸거나 닫을 때 깜빡이지 않아요.",
+        "before": "news/1.2.2-switch-before.webp",
+        "after": "news/1.2.2-switch-after.webp"
+      }
+    ]
+  },
+  {
+    "version": "1.2.1",
+    "date": "2026-12-19",
+    "title": "동영상이 더 많은 곳에서 나와요",
+    "items": [
+      {
+        "kind": "fix",
+        "title": "mp4 동영상이 안 나오던 문제",
+        "text": "새 Lepton 엔진에는 H.264·AAC 코덱이 들어 있어요. mp4 파일과 이 코덱을 쓰는 사이트의 동영상을 이제 볼 수 있어요.",
+        "before": "news/1.2.1-codecs-before.webp",
+        "after": "news/1.2.1-codecs-after.webp"
+      },
+      {
+        "kind": "notice",
+        "title": "엔진은 뒤에서 한 번 받아요",
+        "text": "새 엔진을 받는 동안에는 지금 엔진을 그대로 써요. 다 받으면 위쪽 막대의 '다시 시작'을 누르면 바뀌어요. 사이트 로그인은 그대로예요."
+      }
+    ]
+  },
+  {
     "version": "1.2.0",
     "date": "2026-12-13",
     "title": "더 가벼운 Lepton 엔진",

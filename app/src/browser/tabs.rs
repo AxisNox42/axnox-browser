@@ -132,11 +132,14 @@ impl Browser {
             if self.dl_tab.values().any(|&t| t == id) {
                 p.show(false);
                 self.parked.insert(id, p);
+            } else {
+                drop(self.cover_closed(id, p));
             }
         }
     }
 
-    /// X, Ctrl+W, middle click: a saved Space tab only goes to sleep, a one-time tab closes.
+    /// Ctrl+W, the menu: a saved Space tab only goes to sleep, a one-time tab closes.
+    /// (The X and middle click take any tab away: `remove_tab`.)
     pub fn close_tab(&mut self, id: TabId) {
         if self.tabs.get(id).is_some_and(|t| t.pinned) {
             self.sleep_tab(id);
@@ -183,12 +186,19 @@ impl Browser {
     }
 
     pub fn remove_tab(&mut self, id: TabId) {
+        let saved = self.tabs.get(id).is_some_and(|t| t.pinned);
         self.forget_popup(id);
         self.drop_page(id);
         self.unpainted.remove(&id);
         self.meta.remove(&id);
-        let pane = self.leave_group(id).filter(|_| self.tabs.active() == Some(id));
-        match self.tabs.close(id, self.now()).map(|next| pane.unwrap_or(next)) {
+        let was_active = self.tabs.active() == Some(id);
+        let pane = self.leave_group(id).filter(|_| was_active);
+        let mut next = self.tabs.close(id, self.now());
+        if saved && was_active {
+            // don't wake the Space tab next to it: go where a sleeping one would
+            next = self.tabs.fallback(id);
+        }
+        match pane.or(next) {
             Some(next) => self.activate(next),
             None => self.blank_tab(),
         }
@@ -271,10 +281,10 @@ impl Browser {
         self.changed();
     }
 
-    /// The X of a split group's row: every pane's tab (Space tabs go to sleep).
+    /// The X of a split group's row: every pane's tab.
     pub(super) fn close_group(&mut self, id: TabId) {
         for t in self.row_tabs(id) {
-            self.close_tab(t);
+            self.remove_tab(t);
         }
     }
 

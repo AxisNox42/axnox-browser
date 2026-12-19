@@ -49,6 +49,10 @@ impl Browser {
                 }
                 self.changed();
             }
+            PageEv::Painted(seq) => {
+                self.cover_painted(id, seq);
+                return;
+            }
             PageEv::Reveal => {
                 if self.unpainted.remove(&id) {
                     self.reveal(id);

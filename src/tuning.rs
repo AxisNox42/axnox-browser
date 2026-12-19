@@ -23,6 +23,10 @@ pub const WINDOW_POLLS: u32 = 250;
 // ---- pages ----
 /// How long a new page may stay hidden while it loads (no white flash), at most.
 pub const REVEAL_AFTER: Duration = ms(1500);
+/// How long the last page may stay once the next one is drawing, at most.
+pub const COVER_MAX: Duration = ms(400);
+/// The next page lies under the last one this long before the last one goes.
+pub const COVER_OVERLAP: Duration = Duration::from_millis(50);
 /// How often hidden tabs are checked for freezing / discarding.
 pub const TICK: Duration = secs(30);
 /// A new tab that turns into a download within this long closes again.

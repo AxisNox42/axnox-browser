@@ -26,6 +26,7 @@ use std::cell::{Cell, RefCell};
 use std::time::Instant;
 
 mod commands;
+mod cover;
 mod downloads;
 pub mod engine;
 pub mod extensions;
@@ -114,6 +115,8 @@ pub struct Browser {
     pack_layout: Option<Layout>,
     /// Pages created but not loaded yet: kept hidden so the card never flashes white.
     unpainted: HashSet<TabId>,
+    /// Keeps the last page on screen until the next one has drawn (`cover.rs`).
+    cover: cover::Cover,
     /// Site favicons by host (`chrome::icon_key`), shared by all tabs on that site.
     /// Loaded lazily from `<data>/favicons/<host>.png`; None = this host has no saved icon.
     icons: std::cell::RefCell<HashMap<String, Option<slint::Image>>>,
@@ -198,6 +201,7 @@ impl Browser {
             pack_layout: o.pack_layout,
             theme: o.theme,
             unpainted: HashSet::new(),
+            cover: Default::default(),
             icons: Default::default(),
             dls,
             speeds: HashMap::new(),
@@ -295,7 +299,7 @@ impl Browser {
             Ev::Reload => self.active_page().map_or((), Page::reload),
             Ev::Stop => self.active_page().map_or((), Page::stop),
             Ev::NewTab => self.new_tab(),
-            Ev::CloseTab(id) => self.close_tab(id),
+            Ev::CloseTab(id) => self.remove_tab(id),
             Ev::CloseGroup(id) => self.close_group(id),
             Ev::ClearTemporary => self.clear_temporary(),
             Ev::ActivateTab(id) => self.activate(id),

@@ -53,8 +53,8 @@ fn manifest_for(zip: &Path) -> Manifest {
 #[test]
 fn builtin_manifest_reads() {
     let m = builtin();
-    assert_eq!(m.version, V);
-    assert!(m.url.ends_with(&format!("lepton-engine-{V}-win-x64.zip")));
+    assert_eq!(base(&m.version), V);
+    assert!(m.url.ends_with(&format!("lepton-engine-{}-win-x64.zip", m.version)));
 }
 
 #[test]
@@ -235,4 +235,33 @@ fn env_overrides_root_and_url() {
     std::env::remove_var(URL_ENV);
     assert!(root().ends_with(Path::new("Lepton").join("Engine")));
     assert_eq!(url(&m), m.url);
+}
+
+fn make_ready(root: &Path, v: &str) {
+    let d = dir(root, v);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("libcef.dll"), "x").unwrap();
+    std::fs::write(d.join(".complete"), v).unwrap();
+}
+
+#[test]
+fn base_drops_the_build_name() {
+    assert_eq!(base("158.0.7-codecs"), "158.0.7");
+    assert_eq!(base("158.0.7+g8900448"), "158.0.7");
+    assert_eq!(base("158.0.7"), "158.0.7");
+}
+
+#[test]
+fn usable_prefers_the_wanted_engine_then_the_same_cef_release() {
+    let t = Tmp::new();
+    let r = &t.0;
+    assert_eq!(usable(r, "158.0.7-codecs"), None);
+    make_ready(r, "157.0.1"); // another CEF release: never
+    assert_eq!(usable(r, "158.0.7-codecs"), None);
+    make_ready(r, "158.0.7"); // the engine before the rebuild: until the new one is there
+    std::fs::create_dir_all(r.join("158.0.7-codecs.partial")).unwrap();
+    assert_eq!(usable(r, "158.0.7-codecs").as_deref(), Some("158.0.7"));
+    make_ready(r, "158.0.7-codecs");
+    assert_eq!(usable(r, "158.0.7-codecs").as_deref(), Some("158.0.7-codecs"));
+    assert_eq!(usable(&r.join("missing"), "158.0.7"), None);
 }

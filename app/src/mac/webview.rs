@@ -281,6 +281,12 @@ impl Page {
         let _ = self.view.set_visible(visible);
     }
 
+    /// Windows covers the switch between pages with the last one; here it is never needed.
+    pub fn show_aside(&self) {
+        self.show(true);
+    }
+    pub fn settle(&self) {}
+
     /// Cuts holes (page coordinates, physical pixels) where the chrome draws over the page.
     pub fn set_holes(&mut self, holes: Vec<[i32; 4]>) {
         if holes != self.holes {

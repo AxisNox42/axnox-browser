@@ -74,6 +74,7 @@ impl Browser {
         self.save_downloads();
         self.ext_shutdown();
         self.parked.clear();
+        self.cover_end();
         for (_, w) in self.floats.drain() {
             let _ = w.ui.hide();
         }

@@ -13,6 +13,9 @@ use std::mem::discriminant;
 pub enum Running {
     /// The downloaded Lepton engine (CEF).
     Cef,
+    /// The previous build of the same CEF release while the new engine downloads (an engine
+    /// rebuild such as 158.0.7 → 158.0.7-codecs): only a restart banner once it is ready.
+    Previous,
     /// WebView2 while the Lepton engine isn't there yet: fetch it.
     Fallback,
     /// A WebView2 development build: nothing to fetch.
@@ -22,7 +25,7 @@ pub enum Running {
 impl Running {
     pub fn now() -> Running {
         if cfg!(feature = "cef") {
-            Running::Cef
+            if engine_fetch::on_previous() { Running::Previous } else { Running::Cef }
         } else if engine_fetch::wanted() {
             Running::Fallback
         } else {
@@ -33,6 +36,10 @@ impl Running {
     pub fn name(self) -> String {
         match self {
             Running::Cef => format!("Lepton 엔진 (Chromium {})", lepton::engine_pkg::builtin().version),
+            Running::Previous => format!(
+                "Lepton 엔진 (Chromium {}, 새 엔진 받는 중)",
+                std::env::var(engine_fetch::RUNNING_ENV).unwrap_or_default()
+            ),
             Running::Fallback => "Microsoft Edge WebView2 (임시)".into(),
             Running::WebView2 => "Microsoft Edge WebView2".into(),
         }
@@ -67,13 +74,14 @@ pub struct BarLook {
 
 impl EngineUi {
     pub fn new(running: Running) -> EngineUi {
-        let state = if running == Running::Fallback { State::Missing } else { State::Ready };
+        let fetching = matches!(running, Running::Fallback | Running::Previous);
+        let state = if fetching { State::Missing } else { State::Ready };
         EngineUi { running, state, hidden: false }
     }
 
     /// The state's button, if any.
     pub fn action(&self) -> Option<EngineCmd> {
-        if self.running != Running::Fallback {
+        if !matches!(self.running, Running::Fallback | Running::Previous) {
             return None;
         }
         match self.state {
@@ -85,7 +93,18 @@ impl EngineUi {
 
     /// The banner, or `None` when it isn't shown.
     pub fn bar(&self) -> Option<BarLook> {
-        if self.running != Running::Fallback || self.hidden {
+        if self.hidden {
+            return None;
+        }
+        if self.running == Running::Previous {
+            // the old engine works fine meanwhile: say nothing until the new one can be used
+            return (self.state == State::Ready).then(|| BarLook {
+                text: "새 Lepton 엔진(동영상 코덱 포함)이 준비됐습니다. 다시 시작하면 바뀝니다".into(),
+                percent: -1,
+                action: "다시 시작",
+            });
+        }
+        if self.running != Running::Fallback {
             return None;
         }
         let (text, percent) = match &self.state {
@@ -122,7 +141,7 @@ impl EngineUi {
             "running": self.running.name(),
             "fallback": self.running == Running::Fallback,
             "version": m.version,
-            "label": if self.running == Running::Fallback { self.state.label() } else { "사용 중".into() },
+            "label": if self.running == Running::Cef || self.running == Running::WebView2 { "사용 중".into() } else { self.state.label() },
             "percent": self.state.percent(),
             "action": match self.action() { Some(EngineCmd::Restart) => "restart", Some(EngineCmd::Retry) => "retry", _ => "" },
             "folderBytes": folder_bytes(),
@@ -220,6 +239,21 @@ mod tests {
         assert!(EngineUi::new(Running::Cef).bar().is_none());
         assert!(EngineUi::new(Running::WebView2).bar().is_none());
         assert!(EngineUi::new(Running::Fallback).bar().is_some());
+    }
+
+    #[test]
+    fn on_the_previous_engine_only_the_ready_banner() {
+        let mut e = EngineUi::new(Running::Previous);
+        assert_eq!(e.state, State::Missing);
+        assert!(e.bar().is_none());
+        e.update(State::Downloading { got: 1, total: 10 });
+        assert!(e.bar().is_none());
+        e.update(State::Failed("x".into()));
+        assert!(e.bar().is_none());
+        e.update(State::Ready);
+        let b = e.bar().unwrap();
+        assert_eq!(b.action, "다시 시작");
+        assert_eq!(e.action(), Some(EngineCmd::Restart));
     }
 
     #[test]

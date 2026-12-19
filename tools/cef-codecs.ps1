@@ -1,17 +1,20 @@
-<#
+﻿<#
   Build CEF 158.0.7 (same commit Lepton uses) with H.264/AAC.
   Spec: docs/Plans/2026-12-13_codec-engine_spec.md
   -Phase fetch : download sources only (no build)
   -Phase hooks : gclient runhooks (automate skips them when nothing changed)
   -Phase build : build + minimal distribution (sources already there)
-  Runs at Idle priority: below the user and below the app builds (tools/build.ps1 runs cargo with start /low, which starved behind a BelowNormal Chromium build — 45 min for one crate).
+  Runs at BelowNormal priority with 6 parallel jobs (LEPTON_JOBS): slower, but the PC stays usable and memory stays free.
+  Logs go to <series>\cerf\cefb-*.log. Don't run tools/build.ps1 meanwhile: its cargo runs at Idle (start /low) and starves (45 min for one crate).
 #>
 param(
   [ValidateSet('fetch', 'hooks', 'build')] [string]$Phase = 'fetch',
   [string]$Root = 'D:\cefb'
 )
 $ErrorActionPreference = 'Stop'
-(Get-Process -Id $PID).PriorityClass = 'Idle'   # children inherit it
+(Get-Process -Id $PID).PriorityClass = 'BelowNormal'   # children inherit it
+# 6 jobs at once (not one per core): keeps memory use down; automate-git.py is patched to pass it to autoninja
+if (-not $env:LEPTON_JOBS) { $env:LEPTON_JOBS = '6' }
 New-Item -ItemType Directory -Force $Root | Out-Null
 $auto = Join-Path $Root 'automate-git.py'
 if (-not (Test-Path $auto)) {
@@ -38,8 +41,9 @@ if ($Phase -eq 'hooks') {
 if ($Phase -eq 'fetch') {
   $args2 = $common + @('--no-build', '--no-distrib')
 } else {
-  $args2 = $common + @('--no-update', '--force-build', '--no-debug-build', '--minimal-distrib-only',
+  $args2 = $common + @('--no-update', '--force-build', '--force-distrib', '--no-debug-build', '--minimal-distrib-only',
     '--no-distrib-docs', '--no-distrib-symbols', '--build-target=cefsimple')
 }
+$ErrorActionPreference = 'Continue'   # python writes notes to stderr; only its exit code counts
 & python @args2
 if ($LASTEXITCODE) { throw "automate-git failed ($LASTEXITCODE)" }

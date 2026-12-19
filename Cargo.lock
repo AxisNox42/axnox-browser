@@ -2939,7 +2939,7 @@ dependencies = [
 
 [[package]]
 name = "lepton-app"
-version = "1.2.0"
+version = "1.2.2"
 dependencies = [
  "block2 0.6.2",
  "cef",

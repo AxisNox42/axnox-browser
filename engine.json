@@ -1,6 +1,6 @@
 {
-  "version": "158.0.7",
-  "url": "https://github.com/AxisNox42/axnox-apps/releases/download/lepton-engine-158.0.7/lepton-engine-158.0.7-win-x64.zip",
-  "sha256": "40be3235436d8ab30160ce533672344e00f88ff0bd334a491b219a4cf98605d6",
-  "size": 192218692
+  "version": "158.0.7-codecs",
+  "url": "https://github.com/AxisNox42/axnox-apps/releases/download/lepton-engine-158.0.7-codecs/lepton-engine-158.0.7-codecs-win-x64.zip",
+  "sha256": "be3a8908d4b6697d1a0be70bde7cb7d2cb1dec575c28225f88848ccad42df65d",
+  "size": 193195630
 }

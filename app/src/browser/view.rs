@@ -10,13 +10,7 @@ impl Browser {
             None => vec![],
         };
         if want != self.shown {
-            let gone: Vec<TabId> = self.shown.iter().copied().filter(|t| !want.contains(t)).collect();
-            for t in gone {
-                if let Some(p) = self.pages.get(&t) {
-                    p.show(false);
-                }
-                self.trim(t);
-            }
+            self.cover_switch(&want);
             self.shown = want;
             let now = self.now();
             let visible = self.board.visible(self.tabs.active());
@@ -27,6 +21,7 @@ impl Browser {
             for t in self.shown.clone() {
                 self.reveal(t);
             }
+            self.cover_check();
         } else {
             self.refresh_panes();
             if let Some(a) = self.tabs.active() {
@@ -45,7 +40,7 @@ impl Browser {
         }
         if let Some(p) = self.pages.get(&id) {
             lean::untrim(p);
-            p.show(true);
+            self.cover_show(id, p);
             if !self.address_focused && self.tabs.active() == Some(id) {
                 p.focus();
             }
@@ -67,6 +62,7 @@ impl Browser {
         if self.minimized == on {
             return;
         }
+        self.cover_end();
         self.minimized = on;
         for id in self.shown.clone() {
             if on {
@@ -195,8 +191,11 @@ impl Browser {
         let (cx, cy) = (ui.get_cx(), ui.get_cy());
         let holes: Vec<[f32; 4]> = self.holes.values().map(|[hx, hy, hw, hh]| [hx - cx, hy - cy, *hw, *hh]).collect();
         let radius = (ui.get_card_radius() * s).round() as i32;
+        let px = |v: f32| (v * s).round() as i32;
+        let cut = |r: Rect| panes::holes_for(r, &holes).into_iter().map(|[a, b, c, d]| [px(a), px(b), px(c), px(d)]).collect::<Vec<_>>();
         let Some(active) = self.tabs.active() else { return };
         for (id, r) in panes::place(&self.board, active, self.area()) {
+            self.cover.placed.insert(id, r);
             let Some(p) = self.pages.get_mut(&id) else { continue };
             // round edges, not sizes, so neighbouring panes keep the same gap
             let l = x + (r.x * s).round() as i32;
@@ -204,9 +203,9 @@ impl Browser {
             let w = x + ((r.x + r.w) * s).round() as i32 - l;
             let h = y + ((r.y + r.h) * s).round() as i32 - t;
             p.set_bounds(l, t, w, h, radius);
-            let px = |v: f32| (v * s).round() as i32;
-            p.set_holes(panes::holes_for(r, &holes).into_iter().map(|[a, b, c, d]| [px(a), px(b), px(c), px(d)]).collect());
+            p.set_holes(cut(r));
         }
+        self.cover_holes(cut);
         self.refresh_panes();
         self.place_floats();
         self.ext_place();

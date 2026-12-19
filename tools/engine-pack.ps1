@@ -1,13 +1,14 @@
 # Lepton engine package: the CEF runtime files (not the SDK, not bootstrap / chrome_elf, which ship
 # in the installer) zipped flat -> <Out>\lepton-engine-<ver>-win-x64.zip, then engine.json gets its
 # version, url, sha256 and size. The app downloads that zip into %LOCALAPPDATA%\Lepton\Engine\<ver>\.
-#   tools/engine-pack.ps1 -Out <folder> [-Cef <cef_windows_x86_64 folder>] [-NoJson]
+#   tools/engine-pack.ps1 -Out <folder> [-Cef <cef_windows_x86_64 folder>] [-NoJson] [-Version <name>]
 # The zip is reproducible (sorted entries, fixed dates): packing the same CEF again gives the same
 # sha256, so engine.json stays valid. Upload it yourself (gh release) once it is checked.
 param(
   [Parameter(Mandatory)][string]$Out,
   [string]$Cef,        # default: <proto\cef\cef-bin>\<engine.json version>\cef_windows_x86_64
-  [switch]$NoJson      # only make the zip, leave engine.json alone
+  [switch]$NoJson,     # only make the zip, leave engine.json alone
+  [string]$Version     # engine name when it differs from CEF's, e.g. 158.0.7-codecs (own build)
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -18,13 +19,17 @@ if (-not $Cef) { $Cef = Find-CefDist $root }
 $Cef = (Resolve-Path $Cef).Path
 # version from CEF's own archive.json ("cef_binary_158.0.7+g…"), else the folder name
 $ver = $null
+if ($Version) {
+  if ($Version -notmatch '^\d+\.\d+\.\d+[-+_.a-z0-9]*$') { throw "bad -Version $Version" }
+  $ver = $Version
+}
 $arch = Join-Path $Cef 'archive.json'
-if (Test-Path $arch) {
+if (-not $ver -and (Test-Path $arch)) {
   $m = [regex]::Match((Get-Content $arch -Raw), 'cef_binary_(\d+\.\d+\.\d+)')
   if ($m.Success) { $ver = $m.Groups[1].Value }
 }
 if (-not $ver) { $ver = Split-Path (Split-Path $Cef -Parent) -Leaf }
-if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "CEF version not found in $Cef" }
+if ($ver -notmatch '^\d+\.\d+\.\d+([-+_.a-z0-9]*)$') { throw "CEF version not found in $Cef" }
 
 # runtime files: *.pak *.dll *.bin *.dat, the SwiftShader ICD, locales\ and the Chromium credits
 # (licenses of everything inside libcef). chrome_elf.dll goes next to lepton.exe instead.

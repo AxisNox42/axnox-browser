@@ -51,7 +51,11 @@ fn engine_dir() -> Option<Option<std::path::PathBuf>> {
     }
     let m = lepton::engine_pkg::builtin();
     let root = lepton::engine_pkg::root();
-    lepton::engine_pkg::is_ready(&root, &m.version).then(|| Some(lepton::engine_pkg::dir(&root, &m.version)))
+    // the built-in engine, or until it is downloaded the previous build of the same CEF release
+    let v = lepton::engine_pkg::usable(&root, &m.version)?;
+    // this process only, read by engine_fetch::wanted (set before any other thread starts)
+    std::env::set_var(crate::engine_fetch::RUNNING_ENV, &v);
+    Some(Some(lepton::engine_pkg::dir(&root, &v)))
 }
 
 #[cfg(all(windows, feature = "cef"))]

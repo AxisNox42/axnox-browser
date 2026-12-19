@@ -86,6 +86,29 @@ pub fn is_ready(root: &Path, version: &str) -> bool {
     marked && d.join("libcef.dll").is_file()
 }
 
+/// The CEF release a version is built from: `158.0.7-codecs` → `158.0.7`. Engines with the same
+/// base share the app's ABI (same CEF headers), only their build options differ.
+pub fn base(version: &str) -> &str {
+    version.split(['-', '+']).next().unwrap_or(version)
+}
+
+/// The engine to run: `want` when it is ready, else an already unpacked engine of the same CEF
+/// release (the one before an engine rebuild), used until `want` is downloaded. Never a
+/// different CEF release: the app is compiled against one.
+pub fn usable(root: &Path, want: &str) -> Option<String> {
+    if is_ready(root, want) {
+        return Some(want.to_string());
+    }
+    let mut same: Vec<String> = std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| is_version(n) && base(n) == base(want) && is_ready(root, n))
+        .collect();
+    same.sort();
+    same.pop()
+}
+
 /// A version is used as a folder name: digits first, no separators or `..`.
 fn is_version(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_digit())

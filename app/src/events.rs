@@ -166,6 +166,9 @@ pub enum PageEv {
     Favicon(Vec<u8>),
     /// Shows a new page even if it has not finished loading (fallback timer).
     Reveal,
+    /// A page shown aside while the last one stays has drawn (or took too long), with the number of the switch.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    Painted(u32),
     /// A right-click: the browser draws the menu (Windows; WebKit shows its own).
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Menu(std::rc::Rc<crate::webview::PageMenu>),

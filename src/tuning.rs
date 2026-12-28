@@ -23,12 +23,33 @@ pub const WINDOW_POLLS: u32 = 250;
 // ---- pages ----
 /// How long a new page may stay hidden while it loads (no white flash), at most.
 pub const REVEAL_AFTER: Duration = ms(1500);
+/// A new page not there after this gets a loading view; a quicker one just replaces the last page.
+pub const LOADING_AFTER: Duration = ms(150);
+/// A server that has not answered at `REVEAL_AFTER` is looked at again this often, at most
+/// `ANSWER_MAX`: the loading view stays rather than an empty page.
+pub const ANSWER_AGAIN: Duration = ms(250);
+pub const ANSWER_MAX: Duration = secs(15);
 /// How long the last page may stay once the next one is drawing, at most.
 pub const COVER_MAX: Duration = ms(400);
 /// The next page lies under the last one this long before the last one goes.
 pub const COVER_OVERLAP: Duration = Duration::from_millis(50);
 /// How often hidden tabs are checked for freezing / discarding.
 pub const TICK: Duration = secs(30);
+// ---- memory (`crate::memory`) ----
+/// Over the limit, the next tab goes this long after the last one (its process has ended then).
+pub const MEMORY_AGAIN: Duration = secs(3);
+/// A tab just left is not taken for the memory limit (seconds).
+pub const MEMORY_MIN_IDLE_S: u64 = 60;
+/// A GPU process with this much allocated (MB) is worth restarting; a fresh one takes about 150.
+pub const GPU_BIG_MB: u64 = 200;
+/// No page may have had a video or canvas for this long (seconds).
+pub const GPU_QUIET_S: u64 = 20;
+/// Pages get this long to say what they draw.
+/// Not while the user moved or typed in Lutra this recently.
+pub const GPU_USER_IDLE: Duration = secs(2);
+/// A picture stays over the pages this long meanwhile (they are blank for about 0.4 s).
+pub const GPU_PICTURE: Duration = ms(1000);
+pub const GPU_ASK: Duration = ms(1500);
 /// A new tab that turns into a download within this long closes again.
 pub const POPUP_DOWNLOAD: Duration = secs(30);
 
@@ -75,6 +96,11 @@ pub const PIP_MARGIN: f32 = 16.0;
 pub const FLOAT_PART: f32 = 0.45;
 /// Smallest floating window (logical px; as in `float.slint`).
 pub const FLOAT_MIN: (f32, f32) = (200.0, 120.0);
+
+// ---- video ----
+/// Loaded video kept in memory, per video (MB; the engine's own limit is 150). On YouTube this only
+/// drops parts already watched: what is loaded ahead stays the same (measured at 4K and 1080p).
+pub const VIDEO_BUFFER_MB: u32 = 50;
 
 // ---- dragging a tab ----
 /// Around the tab list, this many px still count as "on the list" (bar padding, panel gap).

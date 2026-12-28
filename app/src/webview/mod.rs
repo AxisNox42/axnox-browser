@@ -1,6 +1,6 @@
 //! One web page per tab, behind the same `Page` surface on every engine:
 //! - Windows, default: WebView2 (the system's Edge engine)
-//! - Windows, `--features cef`: CEF shipped with the app (every process is `lepton.exe`)
+//! - Windows, `--features cef`: CEF shipped with the app (every process is `lutra.exe`)
 //! - macOS: WKWebView
 #[cfg(windows)]
 pub mod dialogs;

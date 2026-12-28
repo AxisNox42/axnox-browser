@@ -52,6 +52,8 @@ impl Engine {
     pub fn is_new(&self) -> bool {
         self.env.is_none()
     }
+
+    pub fn drop_private_context(&mut self) {}
 }
 
 /// A page's request for a new window (`window.open`, `target=_blank`). The engine waits until
@@ -187,13 +189,16 @@ unsafe fn menu_target(t: &ICoreWebView2ContextMenuTarget) -> windows::core::Resu
         src: str_if(&|b| t.HasSourceUri(b), &|p| t.SourceUri(p)),
         selection: str_if(&|b| t.HasSelection(b), &|p| t.SelectionText(p)),
         internal: pages::is_internal(&page),
+        gestures_off: None,
+        dark_off: None,
+        dual: false,
         page,
     })
 }
 
 pub struct Page {
     pub view: WebView,
-    hole_rects: Vec<[i32; 4]>,
+    hole_rects: Vec<[i32; 5]>,
     size: (i32, i32),
     /// Last `set_bounds` (an unchanged one is skipped).
     bounds: Option<(i32, i32, i32, i32, i32)>,
@@ -222,18 +227,19 @@ pub fn shortcut(vk: u32) -> Option<Shortcut> {
 impl Page {
     /// Creates a page as a child of `parent`, hidden until [`Page::show`]. `url` None: nothing
     /// is loaded (the engine loads a [`Popup`]'s page itself).
-    pub fn create(engine: &mut Engine, parent: &impl HasWindowHandle, id: TabId, url: Option<&str>) -> std::result::Result<Page, String> {
-        Page::build(engine, parent, id, url, None)
+    pub fn create(engine: &mut Engine, parent: &impl HasWindowHandle, id: TabId, url: Option<&str>, private: bool) -> std::result::Result<Page, String> {
+        Page::build(engine, parent, id, url, None, private)
     }
 
     /// An extension's popup; `tab`: the address on screen.
     pub fn create_popup(engine: &mut Engine, parent: &impl HasWindowHandle, id: TabId, url: &str, tab: &str) -> std::result::Result<Page, String> {
         let js = EXT_JS.replace("__TAB__", &serde_json::Value::from(tab).to_string());
-        Page::build(engine, parent, id, Some(url), Some(&js))
+        Page::build(engine, parent, id, Some(url), Some(&js), false)
     }
 
-    fn build(engine: &mut Engine, parent: &impl HasWindowHandle, id: TabId, url: Option<&str>, js: Option<&str>) -> std::result::Result<Page, String> {
+    fn build(engine: &mut Engine, parent: &impl HasWindowHandle, id: TabId, url: Option<&str>, js: Option<&str>, private: bool) -> std::result::Result<Page, String> {
         let mut b = WebViewBuilder::new_with_web_context(&mut engine.context)
+            .with_incognito(private)
             .with_visible(false)
             // wry focuses a new page by default, which activates its window: never on the test desktop
             .with_focused(crate::platform::test_desktop().is_none())
@@ -253,6 +259,8 @@ impl Page {
                     push(Ev::Page(id, PageEv::Painted(n.parse().unwrap_or(0))));
                 } else if body.starts_with("dirty:") {
                     push(Ev::Page(id, PageEv::FormDirty(body == "dirty:1")));
+                } else if let Some(y) = body.strip_prefix("scroll:").and_then(|y| y.parse().ok()) {
+                    push(Ev::Page(id, PageEv::Scrolled(y)));
                 } else if let Some(cmd) = body.strip_prefix("pip:") {
                     if let Some(m) = PipMsg::parse(cmd) {
                         push(Ev::Page(id, PageEv::Pip(m)));
@@ -326,6 +334,12 @@ impl Page {
     pub fn eval(&self, js: &str) {
         let _ = self.view.evaluate_script(js);
     }
+    pub fn set_muted(&self, muted: bool) {
+        let w = self.webview();
+        if let Ok(w8) = w.cast::<ICoreWebView2_8>() {
+            let _ = unsafe { w8.SetIsMuted(muted) };
+        }
+    }
 
     /// Places the page (physical pixels, relative to the parent window).
     pub fn set_bounds(&mut self, x: i32, y: i32, w: i32, h: i32, radius: i32) {
@@ -376,7 +390,7 @@ impl Page {
     }
 
     /// Cuts holes (page coordinates, physical pixels) where the chrome draws over the page.
-    pub fn set_holes(&mut self, holes: Vec<[i32; 4]>) {
+    pub fn set_holes(&mut self, holes: Vec<[i32; 5]>) {
         if holes != self.hole_rects {
             self.hole_rects = holes;
             self.apply_region();
@@ -396,8 +410,12 @@ impl Page {
             } else {
                 CreateRectRgn(0, 0, w, h)
             };
-            for [x, y, w, h] in &self.hole_rects {
-                let hole = CreateRectRgn(*x, *y, x + w, y + h);
+            for [x, y, w, h, r] in &self.hole_rects {
+                let hole = if *r > 0 {
+                    CreateRoundRectRgn(*x, *y, x + w + 1, y + h + 1, r * 2, r * 2)
+                } else {
+                    CreateRectRgn(*x, *y, x + w, y + h)
+                };
                 CombineRgn(Some(rgn), Some(rgn), Some(hole), RGN_DIFF);
                 let _ = DeleteObject(hole.into());
             }

@@ -1,17 +1,20 @@
 //! CEF pages (`--features cef`): the Chromium engine ships with the app, and every engine
-//! process (renderer, GPU, utility) is this same `lepton.exe` started with `--type=…`, so the
-//! Task Manager shows Lepton only.
+//! process (renderer, GPU, utility) is this same `lutra.exe` started with `--type=…`, so the
+//! Task Manager shows Lutra only.
 //!
 //! CEF runs on the app's own thread ("external message pump"): its callbacks arrive between
 //! Slint events, exactly like WebView2's did, so the event queue and the tab code stay as they are.
 //! Each page is a child window of ours (hidden until shown), like a WebView2 controller.
 mod app;
 mod client;
+pub mod dark;
+pub mod gpu;
 mod scheme;
 
 pub use app::{finish, preload_extensions, preload_tracking, set_engine_dir, set_sandbox, subprocess, third_party_blocked, ENGINE_DIR_SWITCH};
 pub(crate) use app::loaded_extensions;
 pub(crate) use client::devtools_call;
+pub(crate) use client::set_dual;
 use crate::events::{push, Ev, PageEv};
 use crate::pages;
 use cef::*;
@@ -48,12 +51,16 @@ pub(crate) const FIND_JS: &str = include_str!("../../inject/find.js");
 /// take the sound away from the speakers).
 pub(crate) const AUDIO_JS: &str = include_str!("../../inject/audio.js");
 /// The page's background before it paints (the view's own background is dark).
+/// Left edge of pages kept out of sight.
+const ASIDE: i32 = 20000;
 const BACKGROUND: u32 = 0xFF12_1315;
 
 pub struct Engine {
     started: bool,
     /// For [`Engine::env`]: there is no environment object, only "the engine is running".
     unit: (),
+    /// In-memory context shared by private (incognito) windows; dropped when the last one closes.
+    private_ctx: Option<RequestContext>,
 }
 
 impl Engine {
@@ -62,7 +69,20 @@ impl Engine {
         if !started {
             crate::log::line("cef: initialize failed");
         }
-        Engine { started, unit: () }
+        Engine { started, unit: (), private_ctx: None }
+    }
+
+    fn private_context(&mut self) -> Option<RequestContext> {
+        if self.private_ctx.is_none() {
+            let s = RequestContextSettings::default();
+            self.private_ctx = request_context_create_context(Some(&s), None);
+        }
+        self.private_ctx.clone()
+    }
+
+    /// Drops the in-memory private context once the last private window closes.
+    pub fn drop_private_context(&mut self) {
+        self.private_ctx = None;
     }
 
     /// True until the first page exists (the profile can be set up then).
@@ -169,6 +189,7 @@ pub(crate) fn hwnd_of(b: &Browser) -> HWND {
 /// window first makes the engine close the top-level window: the whole app.)
 pub(super) fn destroy(b: &Browser) {
     let h = hwnd_of(b);
+    crate::gesture::forget_page(h);
     if !h.is_invalid() {
         unsafe {
             let _ = ShowWindow(h, SW_HIDE);
@@ -191,29 +212,32 @@ pub struct Page {
     /// None until a [`Popup`] puts the engine's page here.
     browser: RefCell<Option<Browser>>,
     tab: RefCell<Rc<Cell<TabId>>>,
-    hole_rects: Vec<[i32; 4]>,
+    hole_rects: Vec<[i32; 5]>,
     size: (i32, i32),
     /// Last `set_bounds` (an unchanged one is skipped).
     bounds: Option<(i32, i32, i32, i32, i32)>,
     /// Corner radius of the page card, physical pixels.
     radius: i32,
     visible: Cell<bool>,
+    /// Kept outside the window's edge: it has not drawn yet. The engine shows a new window by
+    /// itself, hidden style or not, and an empty one would cover the page in use.
+    aside: Cell<bool>,
 }
 
 impl Page {
     /// Creates a page as a child of `parent`, hidden until [`Page::show`]. `url` None: a blank
     /// page (a [`Popup`] then puts the engine's page in its place).
-    pub fn create(engine: &mut Engine, parent: &impl HasWindowHandle, id: TabId, url: Option<&str>) -> std::result::Result<Page, String> {
-        Page::build(engine, parent, id, url, None)
+    pub fn create(engine: &mut Engine, parent: &impl HasWindowHandle, id: TabId, url: Option<&str>, private: bool) -> std::result::Result<Page, String> {
+        Page::build(engine, parent, id, url, None, private)
     }
 
     /// An extension's popup; `tab`: the address on screen.
     pub fn create_popup(engine: &mut Engine, parent: &impl HasWindowHandle, id: TabId, url: &str, tab: &str) -> std::result::Result<Page, String> {
         let js = EXT_JS.replace("__TAB__", &serde_json::Value::from(tab).to_string());
-        Page::build(engine, parent, id, Some(url), Some(&js))
+        Page::build(engine, parent, id, Some(url), Some(&js), false)
     }
 
-    fn build(engine: &mut Engine, parent: &impl HasWindowHandle, id: TabId, url: Option<&str>, js: Option<&str>) -> std::result::Result<Page, String> {
+    fn build(engine: &mut Engine, parent: &impl HasWindowHandle, id: TabId, url: Option<&str>, js: Option<&str>, private: bool) -> std::result::Result<Page, String> {
         if !engine.started {
             return Err("웹 엔진(CEF)을 시작하지 못했습니다".into());
         }
@@ -221,13 +245,14 @@ impl Page {
             Ok(RawWindowHandle::Win32(w)) => HWND(w.hwnd.get() as *mut _),
             _ => return Err("창 핸들이 없습니다".into()),
         };
+        let ctx = if private { engine.private_context() } else { None };
         let tab = Rc::new(Cell::new(id));
         // no address: a popup's page comes (made by the engine, see Popup::adopt)
         let b = match url {
-            Some(u) => Some(client::create(parent, &pages::to_load(u), tab.clone(), js.is_none(), js).ok_or("웹 페이지를 만들지 못했습니다")?),
+            Some(u) => Some(client::create(parent, &pages::to_load(u), tab.clone(), js.is_none(), js, ctx).ok_or("웹 페이지를 만들지 못했습니다")?),
             None => None,
         };
-        Ok(Page { id, browser: RefCell::new(b), tab: RefCell::new(tab), hole_rects: vec![], size: (0, 0), bounds: None, radius: 0, visible: Cell::new(false) })
+        Ok(Page { id, browser: RefCell::new(b), tab: RefCell::new(tab), hole_rects: vec![], size: (0, 0), bounds: None, radius: 0, visible: Cell::new(false), aside: Cell::new(true) })
     }
 
     /// Puts the page a [`Popup`] made in place of this one (same window position and holes).
@@ -241,7 +266,7 @@ impl Page {
         let h = self.hwnd();
         unsafe {
             if let Some((x, y, w, hh, _)) = self.bounds {
-                let _ = SetWindowPos(h, None, x, y, w.max(1), hh.max(1), SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = SetWindowPos(h, None, self.left(x), y, w.max(1), hh.max(1), SWP_NOZORDER | SWP_NOACTIVATE);
             }
             let _ = ShowWindow(h, if self.visible.get() { SW_SHOWNA } else { SW_HIDE });
         }
@@ -277,6 +302,11 @@ impl Page {
     pub fn stop(&self) {
         self.with(|b| b.stop_load());
     }
+    pub fn set_muted(&self, muted: bool) {
+        if let Some(h) = self.host() {
+            h.set_audio_muted(muted as i32);
+        }
+    }
     pub fn devtools(&self) {
         if let Some(h) = self.host() {
             let info = WindowInfo { runtime_style: RuntimeStyle::CHROME, ..Default::default() }.set_as_popup(Default::default(), "개발자 도구");
@@ -304,6 +334,11 @@ impl Page {
             }
         }
     }
+    /// The engine recolors light pages dark, if the setting says so.
+    pub fn start_dark(&self) {
+        self.with(dark::start);
+    }
+
     pub fn eval(&self, js: &str) {
         if let Some(f) = self.with(|b| b.main_frame()).flatten() {
             f.execute_java_script(Some(&CefString::from(js)), None, 0);
@@ -318,7 +353,7 @@ impl Page {
         self.bounds = Some((x, y, w, h, radius));
         self.radius = radius;
         unsafe {
-            let _ = SetWindowPos(self.hwnd(), None, x, y, w.max(1), h.max(1), SWP_NOZORDER | SWP_NOACTIVATE);
+            let _ = SetWindowPos(self.hwnd(), None, self.left(x), y, w.max(1), h.max(1), SWP_NOZORDER | SWP_NOACTIVATE);
         }
         if let Some(host) = self.host() {
             host.notify_move_or_resize_started();
@@ -334,6 +369,18 @@ impl Page {
     }
 
     pub fn show(&self, visible: bool) {
+        if visible {
+            self.settle();
+        }
+        self.set_visible(visible);
+    }
+
+    /// Where the window goes: out of sight while the page is aside.
+    fn left(&self, x: i32) -> i32 {
+        if self.aside.get() { ASIDE } else { x }
+    }
+
+    fn set_visible(&self, visible: bool) {
         self.visible.set(visible);
         unsafe {
             let _ = ShowWindow(self.hwnd(), if visible { SW_SHOWNA } else { SW_HIDE });
@@ -343,14 +390,16 @@ impl Page {
     /// Shows the page outside the window's edge: it draws there, unseen, until [`Page::settle`].
     /// (Under the last page it would still flash: the engine's first frame ignores the order.)
     pub fn show_aside(&self) {
+        self.aside.set(true);
         unsafe {
-            let _ = SetWindowPos(self.hwnd(), Some(HWND_BOTTOM), 20000, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            let _ = SetWindowPos(self.hwnd(), Some(HWND_BOTTOM), ASIDE, 0, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         }
-        self.show(true);
+        self.set_visible(true);
     }
 
     /// Back to its place, drawn.
     pub fn settle(&self) {
+        self.aside.set(false);
         if let Some((x, y, ..)) = self.bounds {
             unsafe {
                 let _ = SetWindowPos(self.hwnd(), None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -359,7 +408,7 @@ impl Page {
     }
 
     /// Cuts holes (page coordinates, physical pixels) where the chrome draws over the page.
-    pub fn set_holes(&mut self, holes: Vec<[i32; 4]>) {
+    pub fn set_holes(&mut self, holes: Vec<[i32; 5]>) {
         if holes != self.hole_rects {
             self.hole_rects = holes;
             self.apply_region();
@@ -379,8 +428,12 @@ impl Page {
             } else {
                 CreateRectRgn(0, 0, w, h)
             };
-            for [x, y, w, h] in &self.hole_rects {
-                let hole = CreateRectRgn(*x, *y, x + w, y + h);
+            for [x, y, w, h, r] in &self.hole_rects {
+                let hole = if *r > 0 {
+                    CreateRoundRectRgn(*x, *y, x + w + 1, y + h + 1, r * 2, r * 2)
+                } else {
+                    CreateRectRgn(*x, *y, x + w, y + h)
+                };
                 CombineRgn(Some(rgn), Some(rgn), Some(hole), RGN_DIFF);
                 let _ = DeleteObject(hole.into());
             }
@@ -447,6 +500,12 @@ impl Page {
     pub fn set_own_menu(&self, on: bool) {
         if let Some(b) = self.browser.borrow().as_ref() {
             client::set_own_menu(b.identifier(), on);
+            // no gestures in floating windows either
+            if on {
+                crate::gesture::add_page(hwnd_of(b), self.tab.borrow().clone());
+            } else {
+                crate::gesture::remove_page(hwnd_of(b));
+            }
         }
     }
 

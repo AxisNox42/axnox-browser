@@ -15,7 +15,7 @@
   /* divider between visible rows only (a hidden last row must not leave a line) */
   .row:not([hidden]) ~ .row:not([hidden]) { border-top: 1px solid var(--border); }
   .row .t { flex: 1; }
-  .row .t small { display: block; color: var(--text-3); font-size: 12px; }
+  .row .t small { display: block; overflow-wrap: anywhere; color: var(--text-3); font-size: 12px; }
   /* form controls do not inherit text color: without these the text is black */
   :root { color-scheme: dark; }
   select, input[type=number], input[type=text] { height: 34px; border-radius: var(--r-m); border: 1px solid var(--border-strong); background: var(--s2); padding: 0 10px; color: var(--text); font: inherit; }
@@ -34,6 +34,22 @@
   .pick-list li:hover, .pick-list li.on { background: var(--s3); }
   input[type=number] { width: 80px; }
   input[type=text] { width: 100%; }
+  #gestureList { padding: 4px 0 14px; }
+  .gs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 8px 24px; margin-bottom: 12px; }
+  .gs label { display: flex; align-items: center; gap: 12px; }
+  .gs .ar { width: 40px; font-size: 17px; text-align: center; letter-spacing: 1px; }
+  .gs select { flex: 1; min-width: 0; }
+  .gsites { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 18px; }
+  .card > .gsites:not([hidden]) { margin: 4px 0 16px; }
+  .card > .gsites[hidden] { display: none; }
+  .gsites small { display: block; color: var(--text-3); font-size: 12px; }
+  .gsites form { display: flex; gap: 8px; max-width: 360px; }
+  .gsites .btn { flex: none; height: 34px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips:empty { display: none; }
+  .chips span { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 4px 0 12px; border-radius: 15px; background: var(--s3); font-size: 13px; }
+  .chips button { width: 24px; height: 24px; border: 0; border-radius: 12px; background: none; color: var(--text-2); cursor: pointer; font: inherit; }
+  .chips button:hover { background: var(--s2); color: var(--text); }
   .icons { display: flex; gap: 8px; }
   .icons button { display: grid; justify-items: center; gap: 4px; padding: 6px 6px 4px; border-radius: var(--r-m); border: 1px solid transparent; background: none; color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer; }
   .icons button:hover { background: var(--s2); }
@@ -53,9 +69,18 @@
   section { scroll-margin-top: 24px; }
   /* section list beside the page on wide windows */
   nav.toc { display: none; }
+  /* the smallest window next to the sidebar leaves about 210px */
+  @media (max-width: 420px) {
+    main { padding: 24px 10px 60px; grid-template-columns: minmax(0, 1fr); }
+    .row { flex-wrap: wrap; gap: 8px 12px; padding: 8px 0; }
+    .row .t { flex: 1 0 100%; min-width: 0; }
+    select, input[type=text], .pick { max-width: 100%; }
+    .gsites form, .icons { flex-wrap: wrap; }
+    .gsites form input { min-width: 0; }
+  }
   @media (min-width: 1120px) {
     body { display: grid; grid-template-columns: 1fr 720px 1fr; }
-    main { grid-column: 2; max-width: none; width: 720px; padding-left: 0; padding-right: 0; }
+    main { grid-column: 2; max-width: none; width: 720px; padding-left: 0; padding-right: 0; padding-bottom: max(80px, calc(100vh - 180px)); }
     nav.toc { display: grid; grid-column: 1; grid-row: 1; justify-self: end; align-self: start; position: sticky; top: 0; gap: 2px; padding: 92px 40px 0 24px; width: 260px; }
     nav.toc a { color: var(--text-2); text-decoration: none; padding: 7px 12px; border-radius: var(--r-m); font-size: 13px; }
     nav.toc a:hover { background: var(--s1); color: var(--text); }
@@ -116,13 +141,18 @@
   <section id="s-view">
     <h2>사이트 보기</h2>
     <div class="card">
-      <div class="row"><div class="t">웹페이지 색<small>다크 모드를 지원하는 사이트가 어떤 색으로 보일지. 지원하지 않는 사이트는 그대로입니다</small></div>
+      <div class="row"><div class="t">웹페이지 색<small>다크 모드를 지원하는 사이트가 어떤 색으로 보일지 정합니다<span id="forceNote">. "밝은 사이트도 어둡게"를 고르면 지원하지 않는 사이트도 Lutra가 색을 바꿉니다</span></small></div>
         <select id="pageTheme">
           <option value="dark">어둡게</option>
+          <option value="force">밝은 사이트도 어둡게</option>
           <option value="light">밝게</option>
           <option value="system">Windows 설정 따라</option>
         </select>
       </div>
+      <div id="darkSitesBox" class="gsites" hidden><div>원래 색으로 볼 사이트<small>어둡게 바꾸지 않을 사이트를 넣으세요. 페이지를 오른쪽 클릭하거나 ⋯ 메뉴에서도 끌 수 있습니다</small></div>
+        <div class="chips" id="darkSites"></div>
+        <form id="darkSiteForm"><input type="text" id="darkSite" placeholder="example.com" aria-label="원래 색으로 볼 사이트" spellcheck="false" autocomplete="off">
+          <button class="btn sm">추가</button></form><small id="darkSiteBad" role="alert" hidden>사이트 주소를 확인해 주세요. 예: example.com</small></div>
       <div class="row"><div class="t">기본 확대<small>모든 페이지에 적용됩니다. 페이지마다 Ctrl+마우스 휠로 따로 바꿀 수 있습니다</small></div>
         <select id="zoom">
           <option value="67">67%</option><option value="75">75%</option><option value="80">80%</option><option value="90">90%</option>
@@ -130,6 +160,15 @@
           <option value="175">175%</option><option value="200">200%</option>
         </select>
       </div>
+      <div class="row" id="gesturesRow"><div class="t">마우스 제스처<small>페이지에서 오른쪽 버튼을 누른 채 선을 긋고 놓으면 실행됩니다. 긋는 중에 Esc를 누르면 취소합니다</small></div>
+        <button class="btn sm" id="gestureEdit" aria-expanded="false" aria-controls="gestureList">동작 바꾸기</button>
+        <button class="toggle" id="gestures" aria-label="마우스 제스처"></button></div>
+      <div id="gestureList" hidden><div class="gs" id="gestureShapes"></div>
+        <button class="btn sm" id="gestureReset">모두 기본값으로</button>
+        <div class="gsites"><div>제스처를 끈 사이트<small>오른쪽 버튼 끌기를 쓰는 3D 뷰어나 게임 사이트를 넣으세요. 페이지를 오른쪽 클릭하거나 ⋯ 메뉴에서도 끌 수 있습니다</small></div>
+          <div class="chips" id="gestureSites"></div>
+          <form id="gestureSiteForm"><input type="text" id="gestureSite" placeholder="example.com" aria-label="제스처를 끌 사이트" spellcheck="false" autocomplete="off">
+            <button class="btn sm">추가</button></form><small id="gestureSiteBad" role="alert" hidden>사이트 주소를 확인해 주세요. 예: example.com</small></div></div>
     </div>
   </section>
 
@@ -155,6 +194,10 @@
         <input type="number" id="freeze" min="1" max="600"> 분 뒤</div>
       <div class="row"><div class="t">안 보는 탭 내리기<small>페이지를 닫고 제목·주소만 남깁니다. 누르면 다시 불러옵니다</small></div>
         <input type="number" id="discard" min="1" max="1440"> 분 뒤</div>
+      <div class="row"><div class="t">메모리 한도<small>Lutra 전체가 이보다 많이 쓰면 오래 안 본 탭부터 먼저 내립니다. 보고 있는 페이지만으로 한도를 넘을 수도 있습니다</small></div>
+        <select id="memLimit">
+          <option value="300">300MB</option><option value="500">500MB</option><option value="800">800MB</option><option value="0">한도 없음</option>
+        </select></div>
       <div class="row" id="adblockRow"><div class="t">광고·추적 차단<small>내장된 차단 규칙을 씁니다</small></div>
         <button class="toggle" id="adblock" aria-label="광고·추적 차단"></button></div>
       <div class="row"><div class="t">확장 프로그램<small>광고 차단(uBlock Origin Lite), 다크 모드 같은 기능을 더합니다</small></div>
@@ -205,7 +248,7 @@
     <h2>엔진</h2>
     <div class="card">
       <div class="row"><div class="t">지금 쓰는 엔진<small id="weName"></small></div></div>
-      <div class="row" id="weRow"><div class="t">Lepton 엔진 <span id="weVer"></span><small id="weState"></small></div>
+      <div class="row" id="weRow"><div class="t">Lutra 엔진 <span id="weVer"></span><small id="weState"></small></div>
         <div class="meter" id="weBar" hidden><i></i></div>
         <button class="btn sm" id="weAct" hidden></button></div>
       <div class="row"><div class="t">엔진 폴더<small id="weSize"></small></div>
@@ -234,7 +277,7 @@
     <div class="card">
       <div class="muted" id="packDir"></div>
       <div id="packWarnings"></div>
-      <div class="row"><div class="t">layout.json · theme.json을 이 폴더에 두면 기본 모양보다 먼저 쓰입니다. 다시 시작할 때 적용됩니다</div>
+      <div class="row"><div class="t">layout.json · theme.json · keymap.json을 이 폴더에 두면 기본 모양·단축키보다 먼저 쓰입니다. 다시 시작할 때 적용됩니다</div>
         <button class="btn sm" id="openPacks">폴더 열기</button></div>
     </div>
   </section>

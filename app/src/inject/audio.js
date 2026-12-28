@@ -1,4 +1,4 @@
-// Lepton (CEF): tell the app whether this frame plays sound, so a tab with music is never frozen
+// Lutra (CEF): tell the app whether this frame plays sound, so a tab with music is never frozen
 // and keeps full speed. Counts <audio>/<video> elements that play, are not muted and have volume.
 (() => {
   if (!window.ipc) return;

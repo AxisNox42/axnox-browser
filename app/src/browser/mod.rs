@@ -2,7 +2,7 @@
 //! and sends every event to the module that deals with it:
 //! [`tabs`] · [`popups`] · [`page_events`] · [`view`] · [`search`] · [`split`] · [`floats`] ·
 //! [`downloads`] · [`session`] · [`settings`] · [`commands`].
-use crate::events::{push, DlEv, Ev, FloatCmd, PageEv, PipMsg, TabDrag};
+use crate::events::{push, push_win, DlEv, Ev, FloatCmd, PageEv, PipMsg, TabDrag, WinId};
 use crate::webview::downloads as dl;
 use crate::webview::{Engine, Page};
 use crate::{chrome, lean, pages, panes, platform, Bridge, DlCmd, MainWindow, Overlay};
@@ -15,7 +15,7 @@ use lepton::menus::{Cmd, TabCmd};
 use lepton::omnibox::resolve_input;
 use crate::float::FloatWin;
 use lepton::split::{clamp_inside, fit_float, Board, Divider, Rect, Side, SplitErr, SplitMode};
-use lepton::store::{files, load_json, save_json, Session, SessionTab, Settings};
+use lepton::store::{files, load_json, save_json, Session, SessionTab, Settings, SpaceFolder};
 use lepton::tabs::{Action, Policy, TabId, Tabs};
 use lepton::theme::Theme;
 use lepton::{tuning, APP_NAME};
@@ -23,15 +23,20 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::Instant;
 
 mod commands;
 mod cover;
+#[cfg(windows)]
+mod slide;
 mod downloads;
+mod dual;
 pub mod engine;
 pub mod extensions;
 mod find;
 mod floats;
+mod loading;
 mod page_events;
 mod page_menu;
 mod popups;
@@ -50,6 +55,10 @@ struct Meta {
 }
 
 pub struct Options {
+    pub win: WinId,
+    pub private: bool,
+    /// Only the primary normal window reads/writes `session.json` so extra windows never wipe Space tabs.
+    pub primary: bool,
     pub data: PathBuf,
     pub settings: Settings,
     /// Divides the freeze/discard times (test runs only).
@@ -83,21 +92,38 @@ struct Stale {
 }
 
 pub struct Browser {
+    pub win: WinId,
+    /// What the main menu says is off on this website.
+    menu_site_off: std::cell::Cell<lepton::menus::SiteOff>,
+    pub private: bool,
+    pub primary: bool,
     ui: slint::Weak<MainWindow>,
-    engine: Engine,
+    engine: Rc<RefCell<Engine>>,
     tabs: Tabs,
+    folders: Vec<SpaceFolder>,
+    open_tab_menu: Vec<TabCmd>,
     pages: HashMap<TabId, Page>,
     meta: HashMap<TabId, Meta>,
+    /// Where each page was (address, how far down) when it last left the screen.
+    scrolls: HashMap<TabId, (String, f64)>,
+    /// Tabs whose page loads again after it was closed: they go back to that place.
+    scroll_back: HashSet<TabId>,
     history: Option<History>,
     pub settings: Settings,
     pub data: PathBuf,
     holes: HashMap<String, [f32; 4]>,
+    /// Compact mode's panels on their way in and out.
+    #[cfg(windows)]
+    slides: slide::Slides,
     /// Tabs whose pages are on screen in the main window (the shown group, or the active tab).
     shown: Vec<TabId>,
     /// Split groups and floating windows.
     board: Board,
     /// The dividers on screen (Slint reports drags by index).
     divs: Vec<Divider>,
+    /// Dual tab: pages whose links open in the other pane, as last told to them (and whether
+    /// links their own scripts follow count too).
+    dual_sources: Vec<(TabId, bool)>,
     /// The windows of floating tabs (and picture-in-picture).
     floats: HashMap<TabId, FloatWin>,
     /// Tabs asked to go picture-in-picture, waiting for the page's answer. The page's
@@ -112,16 +138,24 @@ pub struct Browser {
     cmd_opened: Instant,
     /// Last text typed in the search bar (to tell deleting from typing).
     last_typed: String,
+    /// Center search bar mode (address/search, open tabs, or command palette).
+    cmd_mode: search::CmdMode,
     pack_layout: Option<Layout>,
     /// Pages created but not loaded yet: kept hidden so the card never flashes white.
     unpainted: HashSet<TabId>,
     /// Keeps the last page on screen until the next one has drawn (`cover.rs`).
     cover: cover::Cover,
+    /// A picture over the pages while the engine's GPU process starts over.
+    #[cfg(all(windows, feature = "cef"))]
+    held: Option<crate::curtain::Curtain>,
+    loading: loading::Loading,
     /// Site favicons by host (`chrome::icon_key`), shared by all tabs on that site.
     /// Loaded lazily from `<data>/favicons/<host>.png`; None = this host has no saved icon.
     icons: std::cell::RefCell<HashMap<String, Option<slint::Image>>>,
     /// The download list (newest first), saved in `<data>/downloads.json`.
     dls: DlList,
+    /// Saved bookmarks (newest first), saved in `<data>/bookmarks.json`.
+    bookmarks: lepton::bookmarks::List,
     speeds: HashMap<u64, Speed>,
     /// Running downloads and the tab whose page started them.
     dl_tab: HashMap<u64, TabId>,
@@ -160,35 +194,65 @@ pub struct Browser {
 }
 
 impl Browser {
-    pub fn new(ui: &MainWindow, engine: Engine, o: Options) -> Browser {
-        let history = match History::open(&o.data.join(files::HISTORY)) {
-            Ok(h) => Some(h),
-            Err(e) => {
-                ui.set_notice(e.into());
-                None
+    pub fn new(ui: &MainWindow, engine: Rc<RefCell<Engine>>, o: Options) -> Browser {
+        let history = if o.private {
+            None
+        } else {
+            match History::open(&o.data.join(files::HISTORY)) {
+                Ok(h) => Some(h),
+                Err(e) => {
+                    ui.set_notice(e.into());
+                    None
+                }
             }
         };
-        let (dls, warn): (DlList, _) = load_json(&o.data.join(files::DOWNLOADS));
-        if let Some(w) = warn {
-            ui.set_notice(w.into());
-        }
-        let dls = dls.loaded();
-        dl::set_next_id(dls.next_id());
+        let dls = if o.private {
+            DlList::default()
+        } else {
+            let (dls, warn): (DlList, _) = load_json(&o.data.join(files::DOWNLOADS));
+            if let Some(w) = warn {
+                ui.set_notice(w.into());
+            }
+            let dls = dls.loaded();
+            dl::set_next_id(dls.next_id());
+            dls
+        };
+        let bookmarks: lepton::bookmarks::List = if o.private {
+            Default::default()
+        } else {
+            load_json(&o.data.join(files::BOOKMARKS)).0
+        };
         dl::set_ask(o.settings.download_ask);
+        #[cfg(all(windows, feature = "cef"))]
+        crate::gesture::set(&o.settings);
+        #[cfg(all(windows, feature = "cef"))]
+        crate::webview::dark::set(&o.settings);
         let ext = extensions::State::load(&o.data);
+        let win = o.win;
         let b = Browser {
+            win,
+            menu_site_off: std::cell::Cell::new(chrome::NO_SITE),
+            private: o.private,
+            primary: o.primary,
             ui: ui.as_weak(),
             engine,
             tabs: Tabs::new(),
+            folders: vec![],
+            open_tab_menu: vec![],
             pages: HashMap::new(),
             meta: HashMap::new(),
+            scrolls: HashMap::new(),
+            scroll_back: HashSet::new(),
             history,
             settings: o.settings,
             data: o.data,
             holes: HashMap::new(),
+            #[cfg(windows)]
+            slides: Default::default(),
             shown: vec![],
             board: Board::default(),
             divs: vec![],
+            dual_sources: vec![],
             floats: HashMap::new(),
             pip_pending: HashMap::new(),
             start: Instant::now(),
@@ -198,12 +262,17 @@ impl Browser {
             address_focused: false,
             cmd_opened: Instant::now(),
             last_typed: String::new(),
+            cmd_mode: search::CmdMode::Address,
             pack_layout: o.pack_layout,
             theme: o.theme,
             unpainted: HashSet::new(),
             cover: Default::default(),
+            #[cfg(all(windows, feature = "cef"))]
+            held: None,
+            loading: Default::default(),
             icons: Default::default(),
             dls,
+            bookmarks,
             speeds: HashMap::new(),
             dl_tab: HashMap::new(),
             missing: HashSet::new(),
@@ -228,8 +297,45 @@ impl Browser {
         b.refresh_downloads();
         b.ext_bar();
         let every = (tuning::TICK / b.policy_scale.min(tuning::TICK.as_secs()) as u32).max(std::time::Duration::from_secs(1));
-        b.tick_timer.start(TimerMode::Repeated, every, || push(Ev::Tick));
+        b.tick_timer.start(TimerMode::Repeated, every, move || push_win(win, Ev::Tick));
         b
+    }
+
+    pub fn owns_tab(&self, id: TabId) -> bool {
+        self.tabs.get(id).is_some()
+            || self.pages.contains_key(&id)
+            || self.parked.contains_key(&id)
+            || self.floats.contains_key(&id)
+    }
+
+    pub fn has_ext_popup(&self) -> bool {
+        self.ext_popup_page().is_some()
+    }
+
+    pub fn has_page_menu(&self) -> bool {
+        self.page_menu.is_some()
+    }
+
+    pub fn hide_window(&self) {
+        if let Some(ui) = self.ui() {
+            let _ = ui.hide();
+        }
+    }
+
+    pub fn recent_history(&self, query: &str, limit: usize) -> Vec<lepton::history::Entry> {
+        self.history.as_ref().and_then(|h| h.recent(query, limit).ok()).unwrap_or_default()
+    }
+
+    pub fn delete_history(&self, url: &str) {
+        if let Some(h) = &self.history {
+            let _ = h.delete(url);
+        }
+    }
+
+    pub fn clear_history(&self) {
+        if let Some(h) = &self.history {
+            let _ = h.clear();
+        }
     }
 
     fn now(&self) -> u64 {
@@ -288,6 +394,7 @@ impl Browser {
             crate::log::line(&l);
         }
         match ev {
+            Ev::OpenWindow { .. } | Ev::CloseWindow(_) | Ev::QuitAll => {}
             Ev::Flush => {
                 self.flush();
                 self.engine_flush();
@@ -303,6 +410,24 @@ impl Browser {
             Ev::CloseGroup(id) => self.close_group(id),
             Ev::ClearTemporary => self.clear_temporary(),
             Ev::ActivateTab(id) => self.activate(id),
+            Ev::ToggleMute(id) => self.toggle_mute(id),
+            Ev::AddFolder => self.add_folder(),
+            Ev::ToggleFolder(id) => self.toggle_folder(id),
+            Ev::RenameFolder(id, name) => self.rename_folder(id, &name),
+            Ev::RemoveFolder(id) => self.remove_folder(id),
+            Ev::TabMenuOpening(state) => {
+                let folders: Vec<(u64, String)> = self.folders.iter().map(|f| (f.id, f.name.clone())).collect();
+                let entries = lepton::menus::tab_menu_with_folders(state, &folders, chrome::MAC);
+                if let Some(ui) = self.ui() {
+                    ui.global::<Bridge>().set_tab_menu_rows(chrome::menu_model(&entries));
+                }
+                self.open_tab_menu = entries.iter().map(|e| e.cmd).collect();
+            }
+            Ev::TabMenuPick(id, row) => {
+                if let Some(&cmd) = self.open_tab_menu.get(row) {
+                    self.tab_menu(id, cmd);
+                }
+            }
             Ev::TabMenu(id, cmd) => self.tab_menu(id, cmd),
             Ev::PageMenuPick(row) => self.page_menu_pick(row),
             Ev::PageMenuKey(k) => self.page_menu_key(&k),
@@ -315,6 +440,7 @@ impl Browser {
             Ev::TabDrop(d) => self.drop_tab(d),
             Ev::TabDragCancel => crate::dropguide::hide(),
             Ev::Divider(i, pos, done) => self.drag_divider(i, pos, done),
+            Ev::Dual(cmd) => self.dual_cmd(cmd),
             Ev::FloatCmd(id, cmd) => self.float_cmd(id, cmd),
             Ev::MainMoved => self.place_floats(),
             Ev::EditAddress => self.focus_address(),
@@ -322,13 +448,26 @@ impl Browser {
             Ev::Typing(text) => self.suggest(&text),
             Ev::AddressFocus(on) => self.address_focus(on),
             Ev::ChromeBlur => self.chrome_blur(),
+            Ev::LeftFront => self.left_front(),
+            Ev::PagePress(x, y) => self.page_press(x, y),
             Ev::Menu(cmd) => self.menu(cmd),
+            Ev::MenuPick(row) => {
+                let m = lepton::menus::main_menu(self.settings.compact, self.settings.tabs_top(), self.menu_site_off.get(), chrome::MAC);
+                if let Some(e) = m.get(row) {
+                    self.menu(e.cmd);
+                }
+            }
             Ev::OpenNotices => self.open_notices(),
             Ev::Hole(name, rect) => {
+                let rect = rect.filter(|_| self.hole_mounted(&name));
                 let popup_gone = rect.is_none() && name == extensions::POPUP_HOLE;
                 // compact auto-hide coming and going, for the smoke test (not while it slides)
-                if (name.starts_with("auto-") || name == "title") && self.holes.contains_key(&name) != rect.is_some() {
-                    crate::log::line(&format!("autohide: {name} {}", if rect.is_some() { "shown" } else { "hidden" }));
+                if (name.starts_with("auto-") || name == "title" || name == "dual") && self.holes.contains_key(&name) != rect.is_some() {
+                    crate::log::line(&format!("autohide: {name} at {:.1}s {}", self.start.elapsed().as_secs_f32(), if rect.is_some() { "shown" } else { "hidden" }));
+                }
+                #[cfg(windows)]
+                if slide::slides(&name) {
+                    return self.slide(name, rect);
                 }
                 match rect {
                     Some(r) => self.holes.insert(name, r),
@@ -339,6 +478,11 @@ impl Browser {
                     self.ext_popup_closed();
                 }
             }
+            Ev::CoverPicture(seq, drop) => self.cover_picture_step(seq, drop),
+            #[cfg(windows)]
+            Ev::SlideStep => self.slide_step(),
+            #[cfg(not(windows))]
+            Ev::SlideStep => {}
             Ev::ContentChanged => self.mark(|s| s.layout = true),
             Ev::SideResized(w, floating) => self.side_resized(w, floating),
             Ev::DismissNotice => self.notice(""),
@@ -356,8 +500,9 @@ impl Browser {
             Ev::DlCmd(cmd, id) => self.download_cmd(cmd, id),
             Ev::SaveSession => self.save_session(),
             Ev::Minimized(on) => self.set_minimized(on),
-            Ev::Remote(urls) => self.open_links(&urls),
+            Ev::Remote(urls, _) => self.open_links(&urls),
             Ev::Tick => self.tick(),
+            Ev::Memory | Ev::GpuRestart(_) | Ev::GpuRestarted => {}
         }
     }
 }

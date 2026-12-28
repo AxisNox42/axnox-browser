@@ -1,13 +1,13 @@
-# Lepton with the CEF engine, sandboxed: CEF's bootstrap.exe becomes lepton.exe (with Lepton's
-# icons and version info, so Task Manager and Explorer show Lepton) and loads lepton.dll, the app
-# built as a DLL (app/src/dll.rs). Every engine process is that same lepton.exe.
+# Lutra with the CEF engine, sandboxed: CEF's bootstrap.exe becomes lutra.exe (with Lutra's
+# icons and version info, so Task Manager and Explorer show Lutra) and loads lutra.dll, the app
+# built as a DLL (app/src/dll.rs). Every engine process is that same lutra.exe.
 #   tools/sandbox-bundle.ps1 -Cef <cef_windows_x86_64 folder> -Target <cargo target\release> -Out <folder> [-WithEngine]
 # Build first: cargo build -p lepton-app --features cef --release
-# Without -WithEngine (the installer's set, tools/build.ps1): lepton.exe, lepton.dll and chrome_elf.dll
+# Without -WithEngine (the installer's set, tools/build.ps1): lutra.exe, lutra.dll and chrome_elf.dll
 # only; the engine (libcef.dll, *.pak, locales\, ...) is downloaded by the app (tools/engine-pack.ps1).
 # -WithEngine also copies the engine files next to them: the all-in-one dev bundle.
 param([Parameter(Mandatory)][string]$Cef, [Parameter(Mandatory)][string]$Target, [Parameter(Mandatory)][string]$Out,
-  [string]$ResFrom = '',   # exe to take icons/version from (default: <Target>\lepton.exe, which a --lib build leaves stale)
+  [string]$ResFrom = '',   # exe to take icons/version from (default: <Target>\lutra.exe, which a --lib build leaves stale)
   [switch]$WithEngine)
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -18,13 +18,13 @@ if ($WithEngine) {
   }
   Copy-Item (Join-Path $Cef 'locales') $Out -Recurse -Force
 } else {
-  # bootstrap.exe imports chrome_elf.dll, so it has to sit next to lepton.exe
+  # bootstrap.exe imports chrome_elf.dll, so it has to sit next to lutra.exe
   Copy-Item (Join-Path $Cef 'chrome_elf.dll') $Out -Force
 }
-Copy-Item (Join-Path $Target 'lepton.dll') (Join-Path $Out 'lepton.dll') -Force
+Copy-Item (Join-Path $Target 'lutra.dll') (Join-Path $Out 'lutra.dll') -Force
 
 # bootstrap.exe keeps all its resources (manifest, ...) but icons (3, 14) and version (16),
-# which come from the normal lepton.exe build
+# which come from the normal lutra.exe build
 Add-Type @"
 using System; using System.Collections.Generic; using System.Runtime.InteropServices;
 public static class ResSwap {
@@ -72,5 +72,5 @@ public static class ResSwap {
   }
 }
 "@
-$r = [ResSwap]::Run((Join-Path $Cef 'bootstrap.exe'), $(if ($ResFrom) { $ResFrom } else { Join-Path $Target 'lepton.exe' }), (Join-Path $Out 'lepton.exe'))
-"lepton.exe: bootstrap resources $r"
+$r = [ResSwap]::Run((Join-Path $Cef 'bootstrap.exe'), $(if ($ResFrom) { $ResFrom } else { Join-Path $Target 'lutra.exe' }), (Join-Path $Out 'lutra.exe'))
+"lutra.exe: bootstrap resources $r"

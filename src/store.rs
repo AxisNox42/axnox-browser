@@ -1,4 +1,4 @@
-//! Where Lepton keeps its files, settings and session, and safe JSON load/save.
+//! Where Lutra keeps its files, settings and session, and safe JSON load/save.
 use crate::omnibox::SearchEngine;
 use crate::tabs::Policy;
 use serde::de::DeserializeOwned;
@@ -10,6 +10,7 @@ pub mod files {
     pub const SETTINGS: &str = "settings.json";
     pub const SESSION: &str = "session.json";
     pub const DOWNLOADS: &str = "downloads.json";
+    pub const BOOKMARKS: &str = "bookmarks.json";
     pub const HISTORY: &str = "history.sqlite";
     pub const FAVICONS: &str = "favicons";
     pub const LOG: &str = "browser.log";
@@ -35,18 +36,28 @@ pub fn config_root() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
 }
 
-/// `%APPDATA%\Lepton` — settings, session, history.
+/// `%APPDATA%\Lutra` — settings, session, history.
 pub fn data_dir() -> Option<PathBuf> {
     config_root().map(|r| r.join(crate::APP_NAME))
 }
 
-/// Moves a data folder from the old app name to the new one, once: only when the old one
+/// The app's folder under `parent` as it is now: the new name's, or the latest old name's while
+/// that one has not been moved.
+pub fn app_dir(parent: &Path) -> PathBuf {
+    let new = parent.join(crate::APP_NAME);
+    if new.exists() {
+        return new;
+    }
+    crate::OLD_APP_NAMES.iter().map(|n| parent.join(n)).find(|d| d.is_dir()).unwrap_or(new)
+}
+
+/// Moves a data folder from the latest old app name to the new one, once: only when an old one
 /// exists and the new one does not. Returns the folder to use: the new one, or the old one
 /// when it could not be moved (another copy of the old app still holds its files).
 pub fn move_old_dir(parent: &Path) -> PathBuf {
     let new = parent.join(crate::APP_NAME);
-    let old = parent.join(crate::OLD_APP_NAME);
-    if new.exists() || !old.is_dir() {
+    let old = app_dir(parent);
+    if old == new {
         return new;
     }
     match std::fs::rename(&old, &new) {
@@ -61,8 +72,16 @@ pub struct Settings {
     pub search: SearchEngine,
     pub freeze_after_min: u32,
     pub discard_after_min: u32,
+    /// Above this (MB, all of Lutra) the tabs unseen longest are discarded sooner. 0: no limit.
+    pub memory_limit_mb: u32,
     pub adblock: bool,
     pub animations: bool,
+    /// Hold the right mouse button and draw (`lepton::gesture`).
+    pub mouse_gestures: bool,
+    /// Shapes the user set to something else than usual.
+    pub gesture_actions: crate::gesture::Choices,
+    /// Websites (hosts) where the right button is left to the page.
+    pub gesture_off_sites: Vec<String>,
     /// Reopen one-time tabs (below the divider) at start. Saved Space tabs always come back.
     pub restore_session: bool,
     /// Built-in layout when no pack `layout.json`: `"sidebar"` (default) or `"top"`.
@@ -80,7 +99,10 @@ pub struct Settings {
     /// Keep floating windows inside the main window's page area.
     pub float_confine: bool,
     /// What pages see as `prefers-color-scheme`: `"dark"` (default), `"light"`, `"system"`.
+    /// [`THEME_FORCE`]: dark, and pages without a dark look are recolored.
     pub page_theme: String,
+    /// Websites (hosts) that are never recolored.
+    pub dark_off_sites: Vec<String>,
     /// Zoom for every page, percent (Ctrl+wheel still changes one page).
     pub zoom: u32,
     /// WebView2 tracking prevention: `"none"`, `"basic"`, `"balanced"` (default), `"strict"`.
@@ -91,7 +113,7 @@ pub struct Settings {
     pub app_icon: String,
     /// The first-run setup page (`axnox://welcome`) was finished or skipped.
     pub welcome_done: bool,
-    /// The last version whose update news (`lepton://news`) was shown.
+    /// The last version whose update news (`lutra://news`) was shown.
     pub news_seen: String,
     /// Which built-in defaults this file has seen (old files: 0). See [`Settings::upgrade`].
     #[serde(default)]
@@ -104,8 +126,12 @@ impl Default for Settings {
             search: SearchEngine::default(),
             freeze_after_min: 2,
             discard_after_min: 30,
+            memory_limit_mb: 300,
             adblock: true,
             animations: true,
+            mouse_gestures: true,
+            gesture_actions: Default::default(),
+            gesture_off_sites: vec![],
             restore_session: false,
             tab_layout: LAYOUT_SIDE.into(),
             compact: false,
@@ -115,6 +141,7 @@ impl Default for Settings {
             split_mode: "simple".into(),
             float_confine: true,
             page_theme: "dark".into(),
+            dark_off_sites: vec![],
             zoom: 100,
             tracking: "balanced".into(),
             save_history: true,
@@ -128,6 +155,9 @@ impl Default for Settings {
 
 /// Built-in app icons, in the order of the icon resources in the exe (Windows "Change Icon"
 /// index) and of the settings page. The first is the default.
+/// `Settings::page_theme`: light pages are made dark too.
+pub const THEME_FORCE: &str = "force";
+
 pub const APP_ICONS: [&str; 3] = ["paper", "dark", "light"];
 
 /// The icon index for a settings value (unknown values: the default).
@@ -136,12 +166,13 @@ pub fn app_icon_index(name: &str) -> usize {
 }
 
 /// Bumped when a built-in default changes in a way old settings files should follow.
-pub const DEFAULTS_REV: u32 = 2;
+pub const DEFAULTS_REV: u32 = 3;
 
 impl Settings {
     /// Moves an old settings file to new defaults it never changed. True if anything changed.
     /// rev 1 (0.2.0): hidden tabs freeze after 2 minutes instead of 5.
     /// rev 2 (0.2.0): one-time tabs (below the divider) are not reopened at start.
+    /// rev 3 (1.6.0): the memory limit; none for those who chose to keep tabs longer than usual.
     pub fn upgrade(&mut self) -> bool {
         if self.defaults_rev >= DEFAULTS_REV {
             return false;
@@ -151,6 +182,9 @@ impl Settings {
         }
         if self.defaults_rev < 2 {
             self.restore_session = false;
+        }
+        if self.defaults_rev < 3 && self.discard_after_min > 30 {
+            self.memory_limit_mb = 0;
         }
         self.defaults_rev = DEFAULTS_REV;
         true
@@ -175,12 +209,22 @@ impl Settings {
 pub const SESSION_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpaceFolder {
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub open: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionTab {
     pub url: String,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
     pub pinned: bool,
+    #[serde(default)]
+    pub folder: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -189,6 +233,9 @@ pub struct Session {
     pub version: u32,
     pub tabs: Vec<SessionTab>,
     pub active: usize,
+    /// Folders inside Space (id, name, open).
+    #[serde(default)]
+    pub folders: Vec<SpaceFolder>,
     /// Split groups (v2). Leaves are indexes into `tabs`.
     pub groups: Vec<SessionGroup>,
     /// Floating windows (v2; picture-in-picture is not saved).
@@ -205,6 +252,9 @@ pub enum SessionNode {
 pub struct SessionGroup {
     pub root: SessionNode,
     pub focus: usize,
+    /// Dual tab (1.5.0).
+    #[serde(default)]
+    pub linked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -215,7 +265,7 @@ pub struct SessionFloat {
 
 impl Default for Session {
     fn default() -> Self {
-        Session { version: SESSION_VERSION, tabs: vec![], active: 0, groups: vec![], floats: vec![] }
+        Session { version: SESSION_VERSION, tabs: vec![], active: 0, folders: vec![], groups: vec![], floats: vec![] }
     }
 }
 

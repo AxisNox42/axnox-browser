@@ -1,10 +1,10 @@
-"""Writes target/release/THIRD-PARTY-NOTICES.txt: every crate shipped in lepton.exe
+"""Writes target/release/THIRD-PARTY-NOTICES.txt: every crate shipped in lutra.exe
 (normal dependencies for Windows x64) with its license and the license texts it carries.
 Identical license texts are printed once and listed with all crates that use them.
 
 Run from the Axnox_Browser folder: python -I tools/notices.py [--cef] [--out FILE]
   --cef   the installer with the CEF engine (tools/build.ps1): crates of both builds
-          (lepton.dll with --features cef, lepton-webview.exe without) and the engine notice
+          (lutra.dll with --features cef, lutra-webview.exe without) and the engine notice
   --out   where to write (default target/release/THIRD-PARTY-NOTICES.txt)
 """
 import argparse
@@ -72,15 +72,15 @@ for p in crates:
 out = pathlib.Path(opt.out) if opt.out else ROOT / "target" / "release" / "THIRD-PARTY-NOTICES.txt"
 out.parent.mkdir(parents=True, exist_ok=True)
 with out.open("w", encoding="utf-8", newline="\r\n") as w:
-    w.write("Lepton — third-party software notices\n")
+    w.write("Lutra — third-party software notices\n")
     w.write("=" * 60 + "\n\n")
     if opt.cef:
         w.write("The web engine is the Chromium Embedded Framework (CEF, BSD license,\n")
         w.write("https://github.com/chromiumembedded/cef) with Chromium. It is not in the installer:\n")
-        w.write("Lepton downloads it into %LOCALAPPDATA%\\Lepton\\Engine\\<version>\\, where CREDITS.html\n")
-        w.write("lists the licenses of Chromium and its components. lepton.exe is CEF's bootstrap.exe\n")
+        w.write("Lutra downloads it into %LOCALAPPDATA%\\Lutra\\Engine\\<version>\\, where CREDITS.html\n")
+        w.write("lists the licenses of Chromium and its components. lutra.exe is CEF's bootstrap.exe\n")
         w.write("and chrome_elf.dll comes from the same CEF distribution (BSD license).\n")
-        w.write("Until the engine is there, Lepton (lepton-webview.exe) uses Microsoft Edge WebView2\n")
+        w.write("Until the engine is there, Lutra (lutra-webview.exe) uses Microsoft Edge WebView2\n")
         w.write("Runtime, installed and updated by Windows; it is not included in this program either.\n\n")
     else:
         w.write("The web engine is Microsoft Edge WebView2 Runtime, installed and updated by Windows;\n")

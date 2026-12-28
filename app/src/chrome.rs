@@ -2,7 +2,7 @@
 use crate::{BarData, BarKind, Bridge, DlLook, DownloadData, MainWindow, MenuData, Metrics, PartKind, RowData, SuggestData, TabData, TabLook, Theme};
 use lepton::history::Suggestion;
 use lepton::layout::{rows, Bar, BarMode, Edge, Item, Layout, SIDE_MAX, SIDE_MIN};
-use lepton::menus::{main_menu, Entry};
+use lepton::menus::{main_menu, Entry, SiteOff};
 use lepton::tabs::{Tab, TabState};
 use lepton::theme::{Rgb, Theme as ThemeCfg};
 use lepton::tuning::GROUP_ICONS;
@@ -48,7 +48,6 @@ fn bar_data(b: &Bar, vertical: bool) -> BarData {
             BarMode::AutoHide => BarKind::AutoHide,
         },
         rows: ModelRc::new(VecModel::from(rows)),
-        has_address: b.items.contains(&Item::Address),
         resizable: vertical && b.items.contains(&Item::Tabs),
     }
 }
@@ -108,20 +107,30 @@ pub fn set_animations(ui: &MainWindow, t: &ThemeCfg, on: bool) {
 }
 
 pub fn menu_model<C>(m: &[Entry<C>]) -> ModelRc<MenuData> {
-    let rows: Vec<MenuData> = m.iter().map(|e| MenuData { label: e.label.into(), keys: e.keys.as_str().into(), gap: e.gap, off: false, checked: false }).collect();
+    let rows: Vec<MenuData> = m.iter().map(|e| MenuData { label: e.label.as_str().into(), keys: e.keys.as_str().into(), gap: e.gap, off: false, checked: false }).collect();
     ModelRc::new(VecModel::from(rows))
 }
 
 /// Is this the Mac version (shortcut names)?
 pub const MAC: bool = cfg!(target_os = "macos");
+/// Are there mouse gestures (they need the engine's own windows)?
+pub const GESTURES: bool = cfg!(all(windows, feature = "cef"));
+/// The main menu before the website is known.
+pub const NO_SITE: SiteOff = SiteOff { gestures: if GESTURES { Some(false) } else { None }, dark: None };
+/// Is there dual tab (it needs the engine to hold back a page change)?
+pub const DUAL: bool = GESTURES;
 
-/// Puts the bars of `l` on the window, and the main menu that goes with them. `tabs_top`:
-/// which preset is in use.
-pub fn apply_layout(ui: &MainWindow, l: &Layout, compact: bool, tabs_top: bool) {
+pub fn set_main_menu(ui: &MainWindow, compact: bool, tabs_top: bool, site: SiteOff) {
     let br = ui.global::<Bridge>();
-    let menu = main_menu(compact, tabs_top, MAC);
+    let menu = main_menu(compact, tabs_top, site, MAC);
     br.set_menu_gaps(menu.iter().filter(|e| e.gap).count() as i32);
     br.set_menu_rows(menu_model(&menu));
+}
+
+/// Puts the bars of `l` on the window, and the main menu that goes with them (gestures on: the
+/// next draw knows the website). `tabs_top`: which preset is in use.
+pub fn apply_layout(ui: &MainWindow, l: &Layout, compact: bool, tabs_top: bool) {
+    set_main_menu(ui, compact, tabs_top, NO_SITE);
     ui.set_top_bars(fixed_bars(l, Edge::Top));
     ui.set_bottom_bars(fixed_bars(l, Edge::Bottom));
     ui.set_left_bars(fixed_bars(l, Edge::Left));
@@ -227,6 +236,7 @@ pub fn tab_rows(
                     TabState::Discarded => TabLook::Asleep,
                 },
                 audible: row.iter().filter_map(|&m| get(m)).any(|m| m.audible),
+                muted: t.muted,
                 loading: loading(t.id),
                 has_icon: own.is_some(),
                 icon: own.unwrap_or_default(),
@@ -234,9 +244,34 @@ pub fn tab_rows(
                 members: row.len() as i32,
                 icons: ModelRc::new(VecModel::from(icons)),
                 floating: floating(t.id),
+                is_folder: false,
+                folder_open: false,
+                in_folder: t.pinned && t.folder.is_some(),
             })
         })
         .collect()
+}
+
+pub fn folder_row(id: u64, name: &str, open: bool) -> TabData {
+    TabData {
+        id: id as i32,
+        title: name.into(),
+        host: "".into(),
+        pinned: true,
+        state: TabLook::Live,
+        audible: false,
+        muted: false,
+        loading: false,
+        icon: Default::default(),
+        has_icon: false,
+        grouped: false,
+        members: 1,
+        icons: ModelRc::new(VecModel::from(Vec::new())),
+        floating: false,
+        is_folder: true,
+        folder_open: open,
+        in_folder: false,
+    }
 }
 
 /// Puts `rows` into a list the window already shows, changing only rows that differ. A new
@@ -273,6 +308,29 @@ pub fn suggest_model(s: &[Suggestion], icon: &dyn Fn(&str) -> Option<slint::Imag
                     host: badge(&x.url, &x.title).into(),
                     has_icon: i.is_some(),
                     icon: i.unwrap_or_default(),
+                    hint: "".into(),
+                    action: "".into(),
+                }
+            })
+            .collect::<Vec<_>>(),
+    ))
+}
+
+pub fn palette_model(items: &[lepton::palette::Item], icon: &dyn Fn(&str) -> Option<slint::Image>) -> ModelRc<SuggestData> {
+    ModelRc::new(VecModel::from(
+        items
+            .iter()
+            .map(|x| {
+                let i = if x.icon_url.is_empty() { None } else { icon(&x.icon_url) };
+                let host = if !x.badge.is_empty() { x.badge.clone() } else { badge(&x.icon_url, &x.title) };
+                SuggestData {
+                    url: x.subtitle.as_str().into(),
+                    title: x.title.as_str().into(),
+                    host: host.into(),
+                    has_icon: i.is_some(),
+                    icon: i.unwrap_or_default(),
+                    hint: x.hint.as_str().into(),
+                    action: x.action.as_str().into(),
                 }
             })
             .collect::<Vec<_>>(),

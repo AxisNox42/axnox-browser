@@ -1,6 +1,6 @@
-# Lepton engine package: the CEF runtime files (not the SDK, not bootstrap / chrome_elf, which ship
+# Lutra engine package: the CEF runtime files (not the SDK, not bootstrap / chrome_elf, which ship
 # in the installer) zipped flat -> <Out>\lepton-engine-<ver>-win-x64.zip, then engine.json gets its
-# version, url, sha256 and size. The app downloads that zip into %LOCALAPPDATA%\Lepton\Engine\<ver>\.
+# version, url, sha256 and size. The app downloads that zip into %LOCALAPPDATA%\Lutra\Engine\<ver>\.
 #   tools/engine-pack.ps1 -Out <folder> [-Cef <cef_windows_x86_64 folder>] [-NoJson] [-Version <name>]
 # The zip is reproducible (sorted entries, fixed dates): packing the same CEF again gives the same
 # sha256, so engine.json stays valid. Upload it yourself (gh release) once it is checked.
@@ -32,7 +32,7 @@ if (-not $ver) { $ver = Split-Path (Split-Path $Cef -Parent) -Leaf }
 if ($ver -notmatch '^\d+\.\d+\.\d+([-+_.a-z0-9]*)$') { throw "CEF version not found in $Cef" }
 
 # runtime files: *.pak *.dll *.bin *.dat, the SwiftShader ICD, locales\ and the Chromium credits
-# (licenses of everything inside libcef). chrome_elf.dll goes next to lepton.exe instead.
+# (licenses of everything inside libcef). chrome_elf.dll goes next to lutra.exe instead.
 $files = @(Get-ChildItem $Cef -File | Where-Object {
     ($_.Extension -in '.pak', '.dll', '.bin', '.dat' -or $_.Name -in 'vk_swiftshader_icd.json', 'CREDITS.html') -and
     $_.Name -ne 'chrome_elf.dll'

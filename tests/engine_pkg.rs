@@ -233,7 +233,10 @@ fn env_overrides_root_and_url() {
     assert_eq!(url(&m), "http://127.0.0.1:8123/e.zip");
     std::env::remove_var(ROOT_ENV);
     std::env::remove_var(URL_ENV);
-    assert!(root().ends_with(Path::new("Lepton").join("Engine")));
+    // (an old name's folder on a PC where the app has not moved it yet)
+    assert_eq!(root().file_name().unwrap(), "Engine");
+    #[cfg(windows)]
+    assert_eq!(root().parent().unwrap(), lepton::store::app_dir(Path::new(&std::env::var_os("LOCALAPPDATA").unwrap())));
     assert_eq!(url(&m), m.url);
 }
 

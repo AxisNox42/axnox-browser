@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>방문 기록</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  html, body { user-select: text; -webkit-user-select: text; }
+  main { max-width: 780px; margin: 0 auto; padding: 36px 24px 80px; display: grid; gap: 20px; }
+  header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 22px; font-weight: 600; margin-right: auto; }
+  input[type=search] { width: 260px; height: 34px; border-radius: var(--r-m); border: 1px solid var(--border-strong); background: var(--s2); padding: 0 12px; color: var(--text); font: inherit; }
+  .group h2 { font-size: 13px; font-weight: 600; color: var(--text-2); margin: 0 0 8px; }
+  .card { padding: 4px 8px; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: var(--r-m); }
+  .row:hover { background: var(--s2); }
+  .time { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; width: 44px; }
+  .info { flex: 1; min-width: 0; cursor: pointer; }
+  .title { font-size: 14px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .url { font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .del { width: 26px; height: 26px; border-radius: 6px; border: none; background: none; color: var(--text-3); cursor: pointer; font-size: 15px; flex: none; opacity: 0; }
+  .row:hover .del, .del:focus { opacity: 1; }
+  .del:hover { background: var(--s3); color: var(--text); }
+  .empty { color: var(--text-3); font-size: 14px; padding: 36px 0; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>방문 기록</h1>
+    <input type="search" id="q" placeholder="제목 또는 주소 검색" autofocus>
+    <button class="btn sm danger" id="clear">전체 삭제</button>
+  </header>
+  <div id="list"></div>
+</main>
+<script src="app.js"></script>
+<script src="history.js"></script>
+</body>
+</html>

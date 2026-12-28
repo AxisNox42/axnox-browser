@@ -105,8 +105,19 @@ impl Browser {
             .iter()
             .map(|d| crate::DividerBox { x: d.rect.x, y: d.rect.y, w: d.rect.w, h: d.rect.h, row: d.dir == lepton::split::Dir::Row })
             .collect();
+        let moved = self.divs.first().map(|d| d.rect) != divs.first().map(|d| d.rect);
         self.divs = divs;
+        self.sync_dual();
         let br = ui.global::<Bridge>();
+        let pair = self.tabs.active().and_then(|a| self.board.group_of(a)).filter(|g| chrome::DUAL && self.board.pair(g.id).is_some());
+        br.set_dual_ready(pair.is_some());
+        br.set_dual_linked(pair.is_some_and(|g| g.linked));
+        // where the divider's buttons come out, for the smoke test (window px)
+        if let (Some(d), true, true) = (self.divs.first(), moved, pair.is_some()) {
+            let s = ui.window().scale_factor();
+            let at = |v: f32| (v * s).round();
+            crate::log::line(&format!("dual at {},{},{}", at(ui.get_cx() + d.rect.x + d.rect.w / 2.), at(ui.get_cy() + d.rect.y + d.rect.h / 2.), at(28.)));
+        }
         if let Some(m) = chrome::set_rows(br.get_panes(), boxes) {
             br.set_panes(m);
         }

@@ -3,9 +3,9 @@
 const ENGINES = AXNOX.engines.map((e) => [e.name, e.template, e.host]);
 // [name, description, freeze minutes, discard minutes]
 const PRESETS = [
-  ["아주 가볍게", "노트북·메모리가 적을 때. 기본값", 2, 30],
-  ["균형", "자주 오가는 탭이 많을 때", 10, 120],
-  ["느긋하게", "메모리가 넉넉하고 탭을 오래 띄워 둘 때", 30, 480],
+  ["아주 가볍게", "노트북·메모리가 적을 때. 기본값", 2, 30, 300],
+  ["균형", "자주 오가는 탭이 많을 때", 10, 120, 800],
+  ["느긋하게", "메모리가 넉넉하고 탭을 오래 띄워 둘 때", 30, 480, 0],
 ];
 const STEPS = 6;
 // step 5: pictures of the real window (same files as axnox://help)
@@ -33,14 +33,14 @@ const $ = (id) => document.getElementById(id);
 // window.ipc is missing only in a plain-browser preview
 const send = (msg) => window.ipc?.postMessage(JSON.stringify(msg));
 
-// the WebView2 stand-in fetches the Lepton engine meanwhile: say so on the last step
+// the WebView2 stand-in fetches the Lutra engine meanwhile: say so on the last step
 window.axnoxEngine = (e) => {
   const line = document.getElementById("engineLine");
   if (!line || !e) return;
   line.hidden = !e.fallback;
   line.textContent = e.action === "restart"
-    ? "더 가벼운 Lepton 엔진이 준비됐습니다. 설정 › 엔진이나 위쪽 막대에서 다시 시작하면 바뀝니다."
-    : `더 가벼운 Lepton 엔진을 뒤에서 받고 있습니다 (${e.label}). 다 받으면 다시 시작할 때 바뀝니다.`;
+    ? "더 가벼운 Lutra 엔진이 준비됐습니다. 설정 › 엔진이나 위쪽 막대에서 다시 시작하면 바뀝니다."
+    : `더 가벼운 Lutra 엔진을 뒤에서 받고 있습니다 (${e.label}). 다 받으면 다시 시작할 때 바뀝니다.`;
 };
 
 let s = null; // current settings from the app
@@ -49,6 +49,10 @@ let step = 0;
 
 function fmt(min) {
   return min < 60 ? `${min}분` : `${min / 60}시간`;
+}
+
+function kept(f, d, m) {
+  return `${fmt(f)} 뒤 얼림 · ${fmt(d)} 뒤${m ? `나 ${m}MB 넘으면` : ""} 내림`;
 }
 
 function render() {
@@ -98,18 +102,18 @@ function render() {
         })()]),
   );
   // 3. memory presets
-  const match = PRESETS.findIndex(([, , f, d]) => f === s.freeze_after_min && d === s.discard_after_min);
+  const match = PRESETS.findIndex(([, , f, d, m]) => f === s.freeze_after_min && d === s.discard_after_min && m === (s.memory_limit_mb ?? 300));
   $("presets").replaceChildren(
-    ...PRESETS.map(([name, sub, f, d], i) => {
+    ...PRESETS.map(([name, sub, f, d, m], i) => {
       const b = document.createElement("button");
       b.className = "opt";
       b.classList.toggle("on", i === match);
       b.innerHTML = `<span class="grow"><span class="nm"></span><span class="sub"></span></span><span class="val"></span>`;
       b.querySelector(".nm").textContent = name;
       b.querySelector(".sub").textContent = sub;
-      b.querySelector(".val").textContent = `${fmt(f)} 뒤 얼림 · ${fmt(d)} 뒤 내림`;
+      b.querySelector(".val").textContent = kept(f, d, m);
       b.prepend(radio());
-      b.onclick = () => set({ freeze_after_min: f, discard_after_min: d });
+      b.onclick = () => set({ freeze_after_min: f, discard_after_min: d, memory_limit_mb: m });
       return b;
     }),
     ...(match >= 0
@@ -118,7 +122,7 @@ function render() {
           const d = document.createElement("div");
           d.className = "opt on";
           d.innerHTML = `<span class="grow"><span class="nm">지금 설정</span></span><span class="val"></span>`;
-          d.querySelector(".val").textContent = `${fmt(s.freeze_after_min)} 뒤 얼림 · ${fmt(s.discard_after_min)} 뒤 내림`;
+          d.querySelector(".val").textContent = kept(s.freeze_after_min, s.discard_after_min, s.memory_limit_mb ?? 300);
           return d;
         })()]),
   );

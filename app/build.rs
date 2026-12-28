@@ -8,13 +8,13 @@ fn main() {
         res.set_icon_with_id("icons/icon-paper.ico", "1");
         res.set_icon_with_id("icons/icon-dark.ico", "2");
         res.set_icon_with_id("icons/icon-light.ico", "3");
-        res.set("ProductName", "Lepton");
-        res.set("FileDescription", "Lepton");
+        res.set("ProductName", "Lutra");
+        res.set("FileDescription", "Lutra");
         // Windows 10+ compatibility (without it the OS reports itself as Windows 8 to the
         // engine, whose GPU process then crashes on DirectComposition) and common controls 6
         res.set_manifest(MANIFEST);
         res.compile().expect("windows resource");
-        // the engine build as a DLL (bootstrap's lepton.exe): the engine may be downloaded later,
+        // the engine build as a DLL (bootstrap's lutra.exe): the engine may be downloaded later,
         // so libcef.dll loads on first use, from the folder RunWinMain points at
         if std::env::var_os("CARGO_FEATURE_CEF").is_some() {
             println!("cargo:rustc-link-arg-cdylib=/DELAYLOAD:libcef.dll");

@@ -27,6 +27,12 @@ pub struct Target {
     pub page: String,
     /// One of the browser's own pages.
     pub internal: bool,
+    /// Mouse gestures on this website: turned off here? None: no such row.
+    pub gestures_off: Option<bool>,
+    /// Recoloring this website dark: turned off here? None: no such row.
+    pub dark_off: Option<bool>,
+    /// "듀얼탭으로 열기" fits this page (it is alone, or the first of two panes).
+    pub dual: bool,
 }
 
 /// One of the engine's own menu commands.
@@ -48,6 +54,8 @@ pub enum PageCmd {
     /// A new tab behind the one on screen.
     OpenBehind(String),
     OpenRight(String),
+    /// Beside this page, and the links after it too (dual tab).
+    OpenDual(String),
     OpenFloat(String),
     /// Search with this image (its address).
     Lens(String),
@@ -59,6 +67,10 @@ pub enum PageCmd {
     CaptureCopy,
     CaptureSave,
     Pip,
+    /// Mouse gestures on this website: off, or on again.
+    SiteGestures,
+    /// Recoloring this website dark: off, or on again.
+    SiteDark,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,6 +272,9 @@ pub fn build(t: &Target, items: &[EngineItem], nav: Nav, engine_name: &str, mac:
             m.add(PageCmd::OpenTab(link.into()), "새 탭에서 열기", "", true);
             m.add(PageCmd::OpenBehind(link.into()), "뒤에서 열기", "", true);
             m.add(PageCmd::OpenRight(link.into()), "오른쪽에 나란히 열기", "", true);
+            if t.dual {
+                m.add(PageCmd::OpenDual(link.into()), "듀얼탭으로 열기", "", true);
+            }
             m.add(PageCmd::OpenFloat(link.into()), "떠 있는 창으로 열기", "", true);
             m.group();
         }
@@ -348,6 +363,13 @@ pub fn build(t: &Target, items: &[EngineItem], nav: Nav, engine_name: &str, mac:
             m.group();
             m.add(PageCmd::CaptureCopy, "보이는 화면 캡처해 복사", "", true);
             m.add(PageCmd::CaptureSave, "보이는 화면 캡처해 저장", "", true);
+            m.group();
+            if let Some(off) = t.gestures_off {
+                m.add(PageCmd::SiteGestures, crate::menus::site_gestures(off), "", true);
+            }
+            if let Some(off) = t.dark_off {
+                m.add(PageCmd::SiteDark, crate::menus::site_dark(off), "", true);
+            }
             m.group();
             m.engine("viewPageSource");
         }

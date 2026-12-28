@@ -20,6 +20,9 @@ impl Browser {
             if !p.adopt(page) {
                 page.navigate(url);
             }
+            // adopted: another view than the one made for the tab
+            #[cfg(all(windows, feature = "cef"))]
+            page.start_dark();
         }
         self.activate(id);
     }

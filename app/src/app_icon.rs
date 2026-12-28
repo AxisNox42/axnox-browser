@@ -42,8 +42,8 @@ pub fn select(name: &str) -> bool {
 
 /// Points the app's shortcuts and registration at icon `index` of the running exe, off the
 /// UI thread. Run when the choice changes, and at every start: an update reinstalls the
-/// Start menu shortcut with the default icon, and shortcuts the user made to the old
-/// AxNox Browser exe (pinned to the taskbar, on the desktop) are moved to this one.
+/// Start menu shortcut with the default icon, and shortcuts the user made to an old
+/// name's exe (pinned to the taskbar, on the desktop) are moved to this one.
 /// Whether this run uses the real profile (no `--data-dir`): only then are the user's
 /// shortcuts and registration touched, so a test copy never takes them over.
 static SHELL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -82,9 +82,9 @@ mod shell {
         SHCNE_UPDATEITEM, SHCNF_PATHW,
     };
 
-    /// The exe before the rename.
-    const OLD_EXE: &str = "axnox-browser.exe";
-    const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Lepton";
+    /// The exes before the renames.
+    const OLD_EXES: [&str; 2] = ["lepton.exe", "axnox-browser.exe"];
+    const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Lutra";
 
     fn known(id: &windows::core::GUID) -> Option<PathBuf> {
         unsafe {
@@ -138,13 +138,12 @@ mod shell {
             link.GetPath(&mut target, std::ptr::null_mut(), 0)?;
             let end = target.iter().position(|&c| c == 0).unwrap_or(target.len());
             let target = PathBuf::from(String::from_utf16_lossy(&target[..end]));
-            // only once the old exe is gone (the Lepton installer removed it)
-            let old = target.file_name().is_some_and(|n| n.eq_ignore_ascii_case(OLD_EXE)) && !target.exists();
+            // only once the old exe is gone (the Lutra installer removed it)
+            let old = target.file_name().is_some_and(|n| OLD_EXES.iter().any(|o| n.eq_ignore_ascii_case(o))) && !target.exists();
             if !same(&target, exe) && !old {
                 return Ok(false);
             }
             if old {
-                // AxNox Browser's exe is gone (the Lepton installer removed it)
                 link.SetPath(&HSTRING::from(exe.as_os_str()))?;
                 if let Some(dir) = exe.parent() {
                     link.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;

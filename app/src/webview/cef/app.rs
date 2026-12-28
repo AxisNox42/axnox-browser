@@ -62,7 +62,9 @@ pub fn subprocess() -> Option<i32> {
 
 /// Which extensions the engine loads this time: every one turned on in `extensions.json`.
 pub fn preload_extensions(data: &Path) {
-    let (list, _): (lepton::extensions::List, _) = lepton::store::load_json(&data.join(lepton::store::files::EXTENSIONS));
+    let (mut list, _): (lepton::extensions::List, _) = lepton::store::load_json(&data.join(lepton::store::files::EXTENSIONS));
+    // the data folder may just have moved (a rename); the list itself is saved by `extensions::State`
+    list.relocate(&data.join(lepton::store::files::EXTENSION_DIR));
     let v = list.on().filter(|r| r.dir.join("manifest.json").is_file()).map(|r| (r.dir.clone(), r.id.clone())).collect();
     *EXTENSIONS.lock().unwrap() = v;
 }
@@ -144,7 +146,30 @@ fn work() {
     schedule(PUMP_MAX.as_millis() as i64);
 }
 
-/// Engine options for Lepton (the same ones WebView2 got, where Chromium has them).
+/// Whether the PC has an AMD GPU (PCI vendor 1002). Its driver lays out decoded AV1/VP9 frames
+/// with padding Chromium doesn't expect when the height isn't a multiple of 8: shown without a
+/// copy, the colour of the top 4-12 rows is garbage (a green line over YouTube videos). With
+/// Chromium's own driver switch for it the frame is copied on the GPU first; decoding stays in
+/// hardware. Smoke: `video-edge`.
+fn amd_gpu() -> bool {
+    use windows::Win32::Graphics::Gdi::{EnumDisplayDevicesW, DISPLAY_DEVICEW};
+    (0..32)
+        .map_while(|i| {
+            let mut d = DISPLAY_DEVICEW { cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+            unsafe { EnumDisplayDevicesW(None, i, &mut d, 0) }.as_bool().then_some(d)
+        })
+        .any(|d| String::from_utf16_lossy(&d.DeviceID).to_ascii_uppercase().contains("VEN_1002"))
+}
+
+/// Adds to `--enable-features` (a second switch of the same name would replace the first).
+fn add_feature(cl: &mut CommandLine, feature: &str) {
+    let name = CefString::from("enable-features");
+    let cur = if cl.has_switch(Some(&name)) == 1 { CefString::from(&cl.switch_value(Some(&name))).to_string() } else { String::new() };
+    let all = if cur.is_empty() { feature.to_string() } else { format!("{cur},{feature}") };
+    cl.append_switch_with_value(Some(&name), Some(&CefString::from(all.as_str())));
+}
+
+/// Engine options for Lutra (the same ones WebView2 got, where Chromium has them).
 fn browser_switches(cl: &mut CommandLine) {
     let add = |cl: &mut CommandLine, k: &str, v: Option<&str>| match v {
         Some(v) => cl.append_switch_with_value(Some(&CefString::from(k)), Some(&CefString::from(v))),
@@ -157,6 +182,12 @@ fn browser_switches(cl: &mut CommandLine) {
     let cur = if cl.has_switch(Some(&name)) == 1 { CefString::from(&cl.switch_value(Some(&name))).to_string() } else { String::new() };
     let all = if cur.is_empty() { ours.to_string() } else { format!("{cur},{ours}") };
     add(cl, "disable-features", Some(&all));
+    // YouTube asks for the list of cameras, which starts a process of its own (about 30 MB) for
+    // as long as Lutra runs: that work is done in the main process
+    // instead, where it also stays out of the AMD driver the separate process crashed in
+    add_feature(cl, "RunVideoCaptureServiceInBrowserProcess");
+    // video already loaded is kept in memory, 150 MB of it by default
+    add(cl, "mse-video-buffer-size-limit-mb", Some(&crate::tuning::VIDEO_BUFFER_MB.to_string()));
     add(cl, "disable-background-networking", None);
     // Chromium must never open windows of its own (a start page, last session's windows):
     // every page is one the app made
@@ -170,6 +201,11 @@ fn browser_switches(cl: &mut CommandLine) {
     if third_party_blocked() {
         add(cl, "test-third-party-cookie-phaseout", None);
     }
+    // pages kept whole for the back button cost a renderer each (about 200 MB after YouTube)
+    add(cl, "disable-back-forward-cache", None);
+    if amd_gpu() {
+        add(cl, "disable_dxgi_zero_copy_video", None);
+    }
     let ext: Vec<String> = EXTENSIONS.lock().unwrap().iter().map(|(d, _)| d.to_string_lossy().into_owned()).collect();
     if !ext.is_empty() {
         add(cl, "load-extension", Some(&ext.join(",")));
@@ -179,6 +215,7 @@ fn browser_switches(cl: &mut CommandLine) {
         for a in more.split_whitespace() {
             let a = a.trim_start_matches("--");
             match a.split_once('=') {
+                Some(("enable-features", v)) => add_feature(cl, v),
                 Some((k, v)) if k != "disable-features" => add(cl, k, Some(v)),
                 None if !a.is_empty() => add(cl, a, None),
                 _ => {}
@@ -311,7 +348,7 @@ wrap_render_process_handler! {
             let run = |code: &str| {
                 let mut ret = None;
                 let mut exc = None;
-                ctx.eval(Some(&CefString::from(code)), Some(&CefString::from("lepton://inject")), 0, Some(&mut ret), Some(&mut exc));
+                ctx.eval(Some(&CefString::from(code)), Some(&CefString::from("lutra://inject")), 0, Some(&mut ret), Some(&mut exc));
             };
             run(super::AUDIO_JS);
             if main {

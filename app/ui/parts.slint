@@ -1,5 +1,5 @@
 import { Theme, Icons, Metrics } from "theme.slint";
-import { Bridge, Overlay, TabData, BarData, DragData, PartKind, TabLook, BarKind, BarEdge, DlCmd, EngineBarData } from "bridge.slint";
+import { Bridge, Overlay, TabData, BarData, DragData, PartKind, TabLook, BarKind, BarEdge, DlCmd, EngineBarData, LoadingBox } from "bridge.slint";
 
 export component IconButton inherits Rectangle {
     in property <string> icon;
@@ -91,6 +91,17 @@ component TabItem inherits Rectangle {
         }
     }
     property <bool> dragging;
+    // the drag was given up without a release (the button went up where nobody told us)
+    property <bool> lost;
+    lost-timer := Timer {
+        interval: Metrics.drag-lost;
+        running: root.dragging && Bridge.cursor-live && !Bridge.cursor-down;
+        triggered => {
+            root.dragging = false;
+            root.lost = true;
+            root.drag-cancel();
+        }
+    }
     property <bool> x-hover;
     // the pointer in window coordinates (where a drag would drop)
     out property <length> ptr-x: ta.absolute-position.x + ta.mouse-x;
@@ -109,13 +120,16 @@ component TabItem inherits Rectangle {
             if e.kind == PointerEventKind.up && e.button == PointerEventButton.middle {
                 root.close();
             } else if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
-                Bridge.tab-menu-opening(tab.pinned, tab.grouped, tab.floating);
+                Bridge.tab-menu-opening(tab.pinned, tab.grouped, tab.floating, tab.muted, tab.in-folder);
                 Overlay.tab-menu-id = tab.id;
                 Overlay.tab-menu-x = root.absolute-position.x + self.mouse-x;
                 Overlay.tab-menu-y = root.absolute-position.y + self.mouse-y;
                 Overlay.menu-open = false;
             } else if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
                 root.press-at = vertical ? self.absolute-position.y + self.mouse-y : self.absolute-position.x + self.mouse-x;
+                root.lost = false;
+            } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && root.lost {
+                root.lost = false;
             } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.left && root.dragging {
                 root.dragging = false;
                 root.drop(root.moved-by());
@@ -129,7 +143,10 @@ component TabItem inherits Rectangle {
             }
         }
         moved => {
-            if self.pressed && self.enabled {
+            if self.pressed && self.enabled && !root.lost {
+                if root.dragging {
+                    lost-timer.restart();
+                }
                 root.dragging = abs(root.moved-by()) > Metrics.drag-start || root.dragging;
                 if root.dragging {
                     root.drag(root.moved-by());
@@ -225,16 +242,28 @@ component TabItem inherits Rectangle {
             stroke-width: Metrics.stroke;
             fill: transparent;
         }
-        if tab.audible: Path {
-            width: 14px;
-            height: 14px;
+        if tab.audible || tab.muted: Rectangle {
+            width: 18px;
+            height: 18px;
             y: (parent.height - self.height) / 2;
-            viewbox-width: 24;
-            viewbox-height: 24;
-            commands: Icons.speaker;
-            stroke: Theme.text2;
-            stroke-width: Metrics.stroke;
-            fill: transparent;
+            border-radius: Theme.radius;
+            background: mta.has-hover ? Theme.s3 : transparent;
+            mta := TouchArea {
+                clicked => { Bridge.toggle-mute(tab.id); }
+            }
+            Path {
+                width: 14px;
+                height: 14px;
+                x: 2px;
+                y: 2px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: tab.muted ? Icons.speaker-off : Icons.speaker;
+                stroke: tab.muted ? Theme.text3 : Theme.text2;
+                stroke-width: Metrics.stroke;
+                stroke-line-cap: round;
+                fill: transparent;
+            }
         }
         // Always there (hidden until hover) so moving onto it does not take it away: the tab's
         // own hover turns off while the pointer is over the button.
@@ -271,6 +300,7 @@ export component TabStrip inherits Rectangle {
     property <length> temp-y: head-h + space-h + div-h + plus-h;
     property <int> drag-id: -1;
     property <length> drag-d;
+    property <int> edit-folder: -1;
     // what Rust needs to know to place a dragged tab (item index, distance moved, pointer)
     pure function drag-data(id: int, i: int, d: length, x: length, y: length) -> DragData {
         return {
@@ -326,15 +356,43 @@ export component TabStrip inherits Rectangle {
         width: vertical ? root.width : root.width - plus-w;
         content-width: vertical ? root.width : max(self.width, n * tw);
         content-height: vertical ? max(root.height, temp-y + (n - np) * th) : root.height;
-        if vertical: Text {
+        // Space header + add folder button
+        if vertical: HorizontalLayout {
             x: 10px;
             y: 0;
+            width: root.width - 16px;
             height: head-h;
-            vertical-alignment: center;
-            text: "Space";
-            color: Theme.text3;
-            font-size: Theme.small;
-            font-weight: 600;
+            spacing: 4px;
+            Text {
+                vertical-alignment: center;
+                text: "Space";
+                color: Theme.text3;
+                font-size: Theme.small;
+                font-weight: 600;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 6px;
+                background: addf.has-hover ? Theme.s2 : transparent;
+                addf := TouchArea {
+                    clicked => { Bridge.add-folder(); }
+                }
+                Path {
+                    width: 12px;
+                    height: 12px;
+                    x: 4px;
+                    y: 4px;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: Icons.plus;
+                    stroke: Theme.text3;
+                    stroke-width: Metrics.stroke;
+                    fill: transparent;
+                }
+            }
         }
         // empty Space: where to drop a tab to keep it
         if vertical && np == 0: Rectangle {
@@ -389,28 +447,103 @@ export component TabStrip inherits Rectangle {
             width: root.width;
             height: th - 2px;
         }
-        for t[i] in Bridge.tabs: TabItem {
-            tab: t;
-            vertical: root.vertical;
-            x: vertical ? 0 : i * tw + (t.id == drag-id ? drag-d : 0);
-            y: vertical ? root.row-y(i) + (t.id == drag-id ? drag-d : 0) : 0;
-            width: vertical ? tw : tw - 4px;
+        for t[i] in Bridge.tabs: Rectangle {
+            x: vertical ? (t.in-folder ? 16px : 0px) : i * tw + (t.id == drag-id ? drag-d : 0);
+            y: vertical ? root.row-y(i) + (!t.is-folder && t.id == drag-id ? drag-d : 0) : 0;
+            width: vertical ? (t.in-folder ? tw - 16px : tw) : tw - 4px;
             height: vertical ? th - 2px : th;
-            z: t.id == drag-id ? 1 : 0;
-            drag(d) => {
-                root.drag-id = t.id;
-                root.drag-d = d;
-                Overlay.tab-dragging = true;
-                Bridge.tab-drag(root.drag-data(t.id, i, d, self.ptr-x, self.ptr-y));
+            z: !t.is-folder && t.id == drag-id ? 1 : 0;
+            if t.is-folder: Rectangle {
+                width: parent.width;
+                height: parent.height;
+                border-radius: Theme.radius;
+                background: t.id == root.edit-folder ? Theme.s2 : fta.has-hover ? Theme.s2 : transparent;
+                fta := TouchArea {
+                    enabled: t.id != root.edit-folder;
+                    double-clicked => { root.edit-folder = t.id; }
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                            Bridge.toggle-folder(t.id);
+                        } else if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                            Bridge.remove-folder(t.id);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    Path {
+                        width: 16px;
+                        height: 16px;
+                        y: (parent.height - self.height) / 2;
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: Icons.folder;
+                        stroke: t.folder-open ? Theme.text : Theme.text2;
+                        stroke-width: Metrics.stroke;
+                        stroke-line-cap: round;
+                        stroke-line-join: round;
+                        fill: t.folder-open ? Theme.s3 : transparent;
+                    }
+                    if t.id != root.edit-folder: Text {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        text: t.title;
+                        color: t.folder-open ? Theme.text : Theme.text2;
+                        font-size: Theme.font-size;
+                        font-weight: 500;
+                    }
+                    if t.id == root.edit-folder: fin := TextInput {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        text: t.title;
+                        color: Theme.text;
+                        font-size: Theme.font-size;
+                        font-weight: 500;
+                        single-line: true;
+                        init => { self.focus(); self.select-all(); }
+                        accepted => {
+                            Bridge.rename-folder(t.id, self.text);
+                            root.edit-folder = -1;
+                        }
+                        key-pressed(e) => {
+                            if e.text == Key.Escape {
+                                root.edit-folder = -1;
+                                return accept;
+                            }
+                            reject
+                        }
+                        changed has-focus => {
+                            if !self.has-focus && root.edit-folder == t.id {
+                                Bridge.rename-folder(t.id, self.text);
+                                root.edit-folder = -1;
+                            }
+                        }
+                    }
+                }
             }
-            drop(d) => {
-                // before the item goes back to its row: the pointer is measured on it
-                Bridge.tab-drop(root.drag-data(t.id, i, d, self.ptr-x, self.ptr-y));
-                root.end-drag();
-            }
-            drag-cancel => {
-                Bridge.tab-drag-cancel();
-                root.end-drag();
+            if !t.is-folder: TabItem {
+                width: parent.width;
+                height: parent.height;
+                tab: t;
+                vertical: root.vertical;
+                drag(d) => {
+                    root.drag-id = t.id;
+                    root.drag-d = d;
+                    Overlay.tab-dragging = true;
+                    Bridge.tab-drag(root.drag-data(t.id, i, d, self.ptr-x, self.ptr-y));
+                }
+                drop(d) => {
+                    // before the item goes back to its row: the pointer is measured on it
+                    Bridge.tab-drop(root.drag-data(t.id, i, d, self.ptr-x, self.ptr-y));
+                    root.end-drag();
+                }
+                drag-cancel => {
+                    Bridge.tab-drag-cancel();
+                    root.end-drag();
+                }
             }
         }
     }
@@ -525,6 +658,7 @@ component Part inherits Rectangle {
         clicked => {
             Overlay.dl-x = self.absolute-position.x + self.width;
             Overlay.dl-y = self.absolute-position.y + self.height + 4px;
+            Overlay.dl-bar = true;
             Overlay.menu-open = false;
             Overlay.dl-open = !Overlay.dl-open;
             if Overlay.dl-open {
@@ -580,6 +714,7 @@ component Part inherits Rectangle {
         clicked => {
             Overlay.menu-x = self.absolute-position.x + self.width;
             Overlay.menu-y = self.absolute-position.y + self.height + 4px;
+            Overlay.menu-at-pointer = false;
             Overlay.tab-menu-id = -1;
             Overlay.ext-open = false;
             Overlay.ext-popup-open = false;
@@ -675,6 +810,14 @@ export component BarView inherits Rectangle {
     // The body follows the live width while dragging (never narrower than the minimum, so below it the
     // inner edge clips instead of squashing) and stays pinned to the outer window edge.
     property <length> body-w: dragging ? max(grip.live, Metrics.side-min * Theme.density) : data.size * Theme.density;
+    // behind the parts: a right click they don't take opens the main menu there
+    if open && vertical: TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                Overlay.bar-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
     if open: BarBody {
         x: vertical && edge == BarEdge.right ? parent.width - self.width : 0px;
         y: !vertical && edge == BarEdge.bottom ? parent.height - self.height : 0px;
@@ -742,6 +885,11 @@ export component AutoBar inherits Rectangle {
     property <bool> keep;
     // out without the pointer: the open-at-start peek, the center search bar
     property <bool> peeking: vertical && (Overlay.peek-tabs || (Overlay.cmd-open && Overlay.cmd-peek));
+    // a peeking panel that came out under a resting pointer isn't being pointed at
+    property <bool> peek-moved;
+    changed peeking => { peek-moved = false; }
+    property <int> moves: Bridge.cursor-moves;
+    changed moves => { peek-moved = true; }
     // where the pointer is (docs/Plans/2026-12-13_compact-autohide_spec.md): the edge strip
     // calls it, and while it is out the panel, the gap and a little slack keep it
     property <length> ux0: min(strip.x, px) - Metrics.keep-margin;
@@ -749,7 +897,7 @@ export component AutoBar inherits Rectangle {
     property <length> ux1: max(strip.x + strip.width, px + pw) + Metrics.keep-margin;
     property <length> uy1: max(strip.y + strip.height, py + ph) + Metrics.keep-margin;
     property <bool> zone-hover: Bridge.hit(strip.x, strip.y, strip.width, strip.height)
-        || ((keep || peeking) && Bridge.hit(ux0, uy0, ux1 - ux0, uy1 - uy0));
+        || ((keep || (peeking && peek-moved)) && Bridge.hit(ux0, uy0, ux1 - ux0, uy1 - uy0));
     property <bool> hovering: Bridge.cursor-live ? zone-hover : (strip.has-hover || gap.has-hover || panel-ta.has-hover);
     changed hovering => { if hovering { keep = true; } }
     Timer {
@@ -772,10 +920,38 @@ export component AutoBar inherits Rectangle {
             Overlay.cmd-peek = false;
         }
     }
-    // the tab panel also comes out while the center search bar is open (Ctrl+T, Ctrl+L)
-    property <bool> shown: hovering || keep || peeking
-        || Overlay.ext-open || Overlay.ext-popup-open
-        || (data.has-address && Bridge.address-focused) || Overlay.menu-open || Overlay.tab-menu-id >= 0 || Overlay.tab-dragging;
+    // whatever happens a peek has an end (the pointer on another screen, or resting right there)
+    Timer {
+        interval: Metrics.peek-max;
+        running: Bridge.cursor-live && peeking && !hovering;
+        triggered => {
+            Overlay.peek-tabs = false;
+            Overlay.cmd-peek = false;
+        }
+    }
+    // the dragged tab is gone or its release never arrived: TabItem gives up first
+    Timer {
+        interval: 2 * Metrics.drag-lost;
+        running: Overlay.tab-dragging && Bridge.cursor-live && !Bridge.cursor-down;
+        triggered => { Overlay.tab-dragging = false; }
+    }
+    // What may hold the panel out without the pointer. Each of these must end by itself or with
+    // `Ev::LeftFront` / `Ev::PagePress`: the keyboard being in the search bar is none (it comes
+    // back with the window, and the bar can go without ever giving it up).
+    property <int> holders: (peeking ? 1 : 0) + (Overlay.ext-open ? 2 : 0) + (Overlay.ext-popup-open ? 4 : 0)
+        + (Overlay.dl-open && Overlay.dl-bar ? 8 : 0) + (Overlay.menu-open ? 16 : 0)
+        + (Overlay.tab-menu-id >= 0 ? 32 : 0) + (Overlay.tab-dragging ? 64 : 0);
+    property <bool> shown: hovering || keep || holders > 0;
+    // still out after a while: into the log once, with the reason
+    property <bool> told-held;
+    Timer {
+        interval: 15s;
+        running: shown && !hovering && !told-held;
+        triggered => {
+            told-held = true;
+            Bridge.held(edge == BarEdge.left ? "auto-left" : edge == BarEdge.right ? "auto-right" : edge == BarEdge.top ? "auto-top" : "auto-bottom", holders);
+        }
+    }
     property <length> px: edge == BarEdge.left ? area-x + inset : edge == BarEdge.right ? area-x + area-w - s - inset : area-x;
     property <length> py: edge == BarEdge.top ? area-y : edge == BarEdge.bottom ? area-y + area-h - s : area-y + inset;
     property <length> pw: vertical ? s : area-w;
@@ -800,27 +976,39 @@ export component AutoBar inherits Rectangle {
         width: inset;
         height: area-h;
     }
-    // The page window is cut only where the panel is right now, so while it slides there is
+    // Bridge.slides: the hole is the panel itself, in its place; the app does the moving.
+    // Else the page window is cut only where the panel is right now, so while it slides there is
     // no blank strip ahead of it and on the way out the page does not cover it at once.
+    property <bool> linger;
+    changed shown => {
+        told-held = false;
+        if shown { linger = true; }
+    }
+    init => { linger = shown; }
+    Timer {
+        interval: Metrics.panel-linger;
+        running: linger && !shown;
+        triggered => { linger = false; }
+    }
     property <length> cut-l: edge == BarEdge.left ? gx : edge == BarEdge.right ? max(panel.x, px) : px;
     property <length> cut-r: edge == BarEdge.left ? min(panel.x + pw, px + pw) : edge == BarEdge.right ? px + pw + inset : px + pw;
     property <length> cut-t: edge == BarEdge.bottom ? max(panel.y, py) : vertical ? area-y : py;
     property <length> cut-b: edge == BarEdge.top ? min(panel.y + ph, py + ph) : vertical ? area-y + area-h : py + ph;
     Hole {
         name: edge == BarEdge.left ? "auto-left" : edge == BarEdge.right ? "auto-right" : edge == BarEdge.top ? "auto-top" : "auto-bottom";
-        on: panel.visible && cut-r > cut-l && cut-b > cut-t;
-        hx: cut-l;
-        hy: cut-t;
-        hw: max(0px, cut-r - cut-l);
-        hh: max(0px, cut-b - cut-t);
+        on: Bridge.slides ? shown : panel.visible && cut-r > cut-l && cut-b > cut-t;
+        hx: Bridge.slides ? px : cut-l;
+        hy: Bridge.slides ? py : cut-t;
+        hw: Bridge.slides ? pw : max(0px, cut-r - cut-l);
+        hh: Bridge.slides ? ph : max(0px, cut-b - cut-t);
     }
     // slides in and out (Theme.anim: 0 when animations are off in settings)
     panel := Rectangle {
-        x: px + (shown ? 0 : edge == BarEdge.left ? -s - 2 * inset : edge == BarEdge.right ? s + 2 * inset : 0);
-        y: py + (shown ? 0 : edge == BarEdge.top ? -s : edge == BarEdge.bottom ? s : 0);
+        x: px + (shown || Bridge.slides ? 0 : edge == BarEdge.left ? -s - 2 * inset : edge == BarEdge.right ? s + 2 * inset : 0);
+        y: py + (shown || Bridge.slides ? 0 : edge == BarEdge.top ? -s : edge == BarEdge.bottom ? s : 0);
         width: pw;
         height: ph;
-        visible: shown || self.x != px || self.y != py;
+        visible: shown || (Bridge.slides ? linger : self.x != px || self.y != py);
         animate x, y { duration: Theme.anim; easing: ease-out; }
         background: Theme.s1;
         border-radius: Theme.radius;
@@ -829,6 +1017,11 @@ export component AutoBar inherits Rectangle {
         drop-shadow-blur: 12px;
         drop-shadow-color: #00000080;
         panel-ta := TouchArea {
+            pointer-event(e) => {
+                if root.vertical && e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                    Overlay.bar-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
             BarBody {
                 width: parent.width;
                 height: parent.height;
@@ -882,6 +1075,23 @@ export component TitleBar inherits Rectangle {
             width: 16px;
             height: 16px;
             source: Bridge.app-icon;
+        }
+        if Bridge.private-mode: Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 18px;
+            border-radius: 9px;
+            background: Theme.s3;
+            HorizontalLayout {
+                padding-left: 7px;
+                padding-right: 7px;
+                Text {
+                    vertical-alignment: center;
+                    text: "시크릿";
+                    color: Theme.text;
+                    font-size: 11px;
+                    font-weight: 600;
+                }
+            }
         }
         Text {
             horizontal-stretch: 1;
@@ -988,5 +1198,67 @@ export component EngineBanner inherits Rectangle {
         height: 2px;
         width: parent.width * min(data.percent, 100) / 100;
         background: data.percent > 100 ? Theme.text3 : Theme.text;
+    }
+}
+
+// The page area while a page is on its way: the site's icon and name over a moving line.
+export component LoadingView inherits Rectangle {
+    in property <LoadingBox> data;
+    background: Theme.bg;
+    border-radius: Theme.radius;
+    clip: true;
+    // one sweep of the line
+    property <float> t: mod(animation-tick(), 1200ms) / 1200ms;
+    VerticalLayout {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) * 0.45;
+        width: min(parent.width - 24px, 280px);
+        height: self.preferred-height;
+        spacing: 14px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 10px;
+                background: Theme.s2;
+                if data.has-icon: Image {
+                    width: 24px;
+                    height: 24px;
+                    source: data.icon;
+                    image-fit: contain;
+                }
+                if !data.has-icon: Text {
+                    text: data.badge == "" ? "·" : data.badge;
+                    color: Theme.text2;
+                    font-size: 17px;
+                    font-weight: 600;
+                }
+            }
+        }
+        Text {
+            text: data.site == "" ? "여는 중" : data.site;
+            color: Theme.text2;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 120px;
+                height: 2px;
+                border-radius: 1px;
+                background: Theme.s2;
+                clip: true;
+                // animations off: a still line
+                Rectangle {
+                    x: Theme.anim > 0ms ? -self.width + (parent.width + self.width) * t : (parent.width - self.width) / 2;
+                    width: 44px;
+                    height: 2px;
+                    border-radius: 1px;
+                    background: Theme.text2;
+                }
+            }
+        }
     }
 }

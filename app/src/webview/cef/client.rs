@@ -18,6 +18,9 @@ thread_local! {
     static PIDS: RefCell<HashMap<i32, u32>> = RefCell::new(HashMap::new());
     /// Every page the engine has, to close what is left when the app quits.
     static ALL: RefCell<HashMap<i32, Browser>> = RefCell::new(HashMap::new());
+    /// Dual tab: tabs whose links open in the other pane. `true`: also those that the page's own
+    /// scripts follow.
+    static DUAL: RefCell<HashMap<TabId, bool>> = RefCell::new(HashMap::new());
     /// Pages whose right-click shows the engine's menu (floating windows), by browser id.
     static NO_MENU: RefCell<HashSet<i32>> = RefCell::new(HashSet::new());
 }
@@ -31,6 +34,14 @@ pub(super) fn set_own_menu(id: i32, on: bool) {
         } else {
             m.insert(id);
         }
+    });
+}
+
+/// Dual tab: whether links of `tab` go to the other pane (None: no).
+pub fn set_dual(tab: TabId, on: Option<bool>) {
+    DUAL.with(|d| match on {
+        Some(scripts) => d.borrow_mut().insert(tab, scripts),
+        None => d.borrow_mut().remove(&tab),
     });
 }
 
@@ -62,6 +73,14 @@ pub(super) fn renderer_pid(b: &Browser) -> Option<u32> {
     PIDS.with(|p| p.borrow().get(&b.identifier()).copied())
 }
 
+/// Pages that are open and stay open.
+pub(super) fn open_pages() -> Vec<Browser> {
+    CLOSING.with(|c| {
+        let closing = c.borrow();
+        ALL.with(|a| a.borrow().iter().filter(|(id, _)| !closing.contains(id)).map(|(_, b)| b.clone()).collect())
+    })
+}
+
 /// Every renderer process that draws a page now.
 pub(crate) fn all_pids() -> Vec<u32> {
     let mut v: Vec<u32> = PIDS.with(|p| p.borrow().values().copied().collect());
@@ -83,7 +102,7 @@ fn settings() -> BrowserSettings {
 }
 
 /// A new page under `parent`. `own_menu`: an ordinary tab (not an extension's popup).
-pub(super) fn create(parent: HWND, url: &str, tab: Rc<Cell<TabId>>, own_menu: bool, js: Option<&str>) -> Option<Browser> {
+pub(super) fn create(parent: HWND, url: &str, tab: Rc<Cell<TabId>>, own_menu: bool, js: Option<&str>, mut ctx: Option<RequestContext>) -> Option<Browser> {
     let info = child_info(parent);
     let mut client = PageClient::new(tab, None, own_menu);
     let mut extra = js.and_then(|js| {
@@ -91,7 +110,7 @@ pub(super) fn create(parent: HWND, url: &str, tab: Rc<Cell<TabId>>, own_menu: bo
         d.set_string(Some(&CefString::from("ext")), Some(&CefString::from(js)));
         Some(d)
     });
-    browser_host_create_browser_sync(Some(&info), Some(&mut client), Some(&CefString::from(url)), Some(&settings()), extra.as_mut(), None)
+    browser_host_create_browser_sync(Some(&info), Some(&mut client), Some(&CefString::from(url)), Some(&settings()), extra.as_mut(), ctx.as_mut())
 }
 
 /// A popup the engine made for `opener`: its window was given, the page waits for a tab.
@@ -181,7 +200,7 @@ wrap_client! {
             Some(Load::new(self.tab.clone()))
         }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
-            Some(LifeSpan::new(self.tab.clone(), self.opener.clone()))
+            Some(LifeSpan::new(self.tab.clone(), self.opener.clone(), self.own_menu))
         }
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
             Some(Keys::new(self.tab.clone()))
@@ -194,6 +213,9 @@ wrap_client! {
         }
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
             Some(Menus::new(self.tab.clone(), self.own_menu))
+        }
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(Requests::new(self.tab.clone()))
         }
         fn find_handler(&self) -> Option<FindHandler> {
             Some(Finder::new(self.tab.clone()))
@@ -211,6 +233,10 @@ wrap_client! {
                 }
                 "ipc" => {
                     let body = CefString::from(&args.string(0)).to_string();
+                    if let (Some(d), Some(b), Some(f)) = (body.strip_prefix("drawn:"), browser, frame.as_ref()) {
+                        super::gpu::answer(b.identifier(), &CefString::from(&f.identifier()).to_string(), d);
+                        return 1;
+                    }
                     let from = frame.map(|f| CefString::from(&f.url()).to_string()).unwrap_or_else(|| CefString::from(&args.string(1)).to_string());
                     ipc(&self.tab, &from, body, self.own_menu);
                 }
@@ -231,10 +257,14 @@ fn ipc(tab: &Rc<Cell<TabId>>, from: &str, body: String, ordinary: bool) {
         send(tab, PageEv::Painted(n.parse().unwrap_or(0)));
     } else if body.starts_with("dirty:") {
         send(tab, PageEv::FormDirty(body == "dirty:1"));
+    } else if let Some(y) = body.strip_prefix("scroll:").and_then(|y| y.parse().ok()) {
+        send(tab, PageEv::Scrolled(y));
     } else if let Some(cmd) = body.strip_prefix("pip:") {
         if let Some(m) = PipMsg::parse(cmd) {
             send(tab, PageEv::Pip(m));
         }
+    } else if let Some(url) = body.strip_prefix("dual:").filter(|u| ordinary && lepton::duallink::is_web(u) && DUAL.with(|d| d.borrow().contains_key(&id))) {
+        send(tab, PageEv::DualLink(url.into()));
     } else if body == "find:press" {
         send(tab, PageEv::FindPress);
     } else if let Some(m) = body.strip_prefix("ext:").filter(|_| !ordinary && id == crate::browser::extensions::POPUP) {
@@ -252,10 +282,14 @@ wrap_display_handler! {
     }
 
     impl DisplayHandler {
-        fn on_address_change(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
+        fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
             if frame.is_some_and(|f| f.is_main() == 1) {
                 let u = url.map(|u| u.to_string()).unwrap_or_default();
-                send(&self.tab, PageEv::Url(pages::to_display(&u)));
+                let u = pages::to_display(&u);
+                if let Some(b) = browser {
+                    crate::gesture::page_at(hwnd_of(b), &u);
+                }
+                send(&self.tab, PageEv::Url(u));
             }
         }
 
@@ -312,6 +346,12 @@ wrap_load_handler! {
     }
 
     impl LoadHandler {
+        fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+            if let (Some(b), Some(f)) = (browser, frame) {
+                super::dark::loaded(b, f);
+            }
+        }
+
         fn on_loading_state_change(&self, _browser: Option<&mut Browser>, is_loading: i32, can_go_back: i32, can_go_forward: i32) {
             send(&self.tab, PageEv::Loading(is_loading == 1));
             send(&self.tab, PageEv::History { back: can_go_back == 1, forward: can_go_forward == 1 });
@@ -368,10 +408,61 @@ wrap_focus_handler! {
     }
 }
 
+wrap_request_handler! {
+    struct Requests {
+        tab: Rc<Cell<TabId>>,
+    }
+
+    impl RequestHandler {
+        /// Dual tab: a link the page's script follows (no `<a>` to catch) goes to the other pane.
+        fn on_before_browse(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, user_gesture: i32, is_redirect: i32) -> i32 {
+            if !DUAL.with(|d| d.borrow().get(&self.tab.get()).copied().unwrap_or(false)) {
+                return 0;
+            }
+            let (Some(f), Some(r)) = (frame, request) else { return 0 };
+            let url = CefString::from(&r.url()).to_string();
+            let method = CefString::from(&r.method()).to_string();
+            let nav = lepton::duallink::Nav {
+                url: &url,
+                method: &method,
+                transition: r.transition_type().get_raw(),
+                main_frame: f.is_main() == 1,
+                gesture: user_gesture == 1,
+                redirect: is_redirect == 1,
+            };
+            if !lepton::duallink::follows_link(&nav) {
+                return 0;
+            }
+            send(&self.tab, PageEv::DualLink(url));
+            1
+        }
+
+        /// Ctrl+click, middle click, Shift+click on a link. Left alone, Chromium opens a browser
+        /// window of its own for it (which we close): the app opens the tab instead.
+        fn on_open_urlfrom_tab(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, target_url: Option<&CefString>, target_disposition: WindowOpenDisposition, user_gesture: i32) -> i32 {
+            let how = target_disposition.get_raw();
+            let front = match how {
+                4 => false,            // NEW_BACKGROUND_TAB
+                3 | 5 | 6 | 8 => true, // NEW_FOREGROUND_TAB, NEW_POPUP, NEW_WINDOW, OFF_THE_RECORD
+                _ => return 0,
+            };
+            let url = target_url.map(|u| u.to_string()).unwrap_or_default();
+            // a script faking the click must not fill the tab list
+            if user_gesture != 1 || url.is_empty() {
+                crate::log::line(&format!("cef: link to a new tab refused ({how}, gesture {user_gesture})"));
+                return 1;
+            }
+            send(&self.tab, PageEv::OpenLink(pages::to_display(&url), front));
+            1
+        }
+    }
+}
+
 wrap_life_span_handler! {
     struct LifeSpan {
         tab: Rc<Cell<TabId>>,
         opener: Option<Opener>,
+        own_menu: bool,
     }
 
     impl LifeSpanHandler {
@@ -415,6 +506,9 @@ wrap_life_span_handler! {
             LIVE.with(|l| l.set(l.get() + 1));
             if let Some(b) = browser.as_deref() {
                 ALL.with(|a| a.borrow_mut().insert(b.identifier(), b.clone()));
+                if self.own_menu {
+                    crate::gesture::add_page(hwnd_of(b), self.tab.clone());
+                }
             }
             if let (Some(o), Some(b)) = (&self.opener, browser) {
                 crate::log::line("cef: popup made");
@@ -599,6 +693,9 @@ fn menu_target(p: &ContextMenuParams) -> lepton::ctxmenu::Target {
         src: text(p.source_url()),
         selection,
         internal: pages::is_internal(&page),
+        gestures_off: None,
+        dark_off: None,
+        dual: false,
         page,
     }
 }

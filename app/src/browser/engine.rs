@@ -11,12 +11,12 @@ use std::mem::discriminant;
 /// The engine this process runs on (fixed until the next start).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Running {
-    /// The downloaded Lepton engine (CEF).
+    /// The downloaded Lutra engine (CEF).
     Cef,
     /// The previous build of the same CEF release while the new engine downloads (an engine
     /// rebuild such as 158.0.7 → 158.0.7-codecs): only a restart banner once it is ready.
     Previous,
-    /// WebView2 while the Lepton engine isn't there yet: fetch it.
+    /// WebView2 while the Lutra engine isn't there yet: fetch it.
     Fallback,
     /// A WebView2 development build: nothing to fetch.
     WebView2,
@@ -35,9 +35,9 @@ impl Running {
 
     pub fn name(self) -> String {
         match self {
-            Running::Cef => format!("Lepton 엔진 (Chromium {})", lepton::engine_pkg::builtin().version),
+            Running::Cef => format!("Lutra 엔진 (Chromium {})", lepton::engine_pkg::builtin().version),
             Running::Previous => format!(
-                "Lepton 엔진 (Chromium {}, 새 엔진 받는 중)",
+                "Lutra 엔진 (Chromium {}, 새 엔진 받는 중)",
                 std::env::var(engine_fetch::RUNNING_ENV).unwrap_or_default()
             ),
             Running::Fallback => "Microsoft Edge WebView2 (임시)".into(),
@@ -99,7 +99,7 @@ impl EngineUi {
         if self.running == Running::Previous {
             // the old engine works fine meanwhile: say nothing until the new one can be used
             return (self.state == State::Ready).then(|| BarLook {
-                text: "새 Lepton 엔진(동영상 코덱 포함)이 준비됐습니다. 다시 시작하면 바뀝니다".into(),
+                text: "새 Lutra 엔진(동영상 코덱 포함)이 준비됐습니다. 다시 시작하면 바뀝니다".into(),
                 percent: -1,
                 action: "다시 시작",
             });
@@ -108,15 +108,15 @@ impl EngineUi {
             return None;
         }
         let (text, percent) = match &self.state {
-            State::Missing => ("Lepton 엔진을 준비하고 있습니다".to_string(), 101),
+            State::Missing => ("Lutra 엔진을 준비하고 있습니다".to_string(), 101),
             State::Downloading { got, total } => {
                 let p = self.state.percent().map_or(101, i32::from);
                 let size = if *total > 0 { format!(" ({} / {}MB)", got / 1_000_000, total / 1_000_000) } else { String::new() };
-                (format!("{}{size} · 다 받으면 더 가벼운 Lepton 엔진으로 바뀝니다", self.state.label()), p)
+                (format!("{}{size} · 다 받으면 더 가벼운 Lutra 엔진으로 바뀝니다", self.state.label()), p)
             }
             State::Verifying | State::Unpacking => (format!("{}…", self.state.label()), 101),
-            State::Ready => ("Lepton 엔진이 준비됐습니다. 다시 시작하면 바뀝니다 (사이트 로그인은 한 번 다시 해야 합니다)".to_string(), -1),
-            State::Failed(why) => (format!("Lepton 엔진을 받지 못했습니다 — {why} · 잠시 뒤 다시 시도합니다"), -1),
+            State::Ready => ("Lutra 엔진이 준비됐습니다. 다시 시작하면 바뀝니다 (사이트 로그인은 한 번 다시 해야 합니다)".to_string(), -1),
+            State::Failed(why) => (format!("Lutra 엔진을 받지 못했습니다 — {why} · 잠시 뒤 다시 시도합니다"), -1),
         };
         let action = match self.action() {
             Some(EngineCmd::Restart) => "다시 시작",

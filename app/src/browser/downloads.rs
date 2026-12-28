@@ -12,6 +12,9 @@ impl Browser {
     }
 
     pub(super) fn save_downloads(&self) {
+        if self.private {
+            return;
+        }
         let _ = save_json(&self.data.join(files::DOWNLOADS), &self.dls);
     }
 
@@ -49,6 +52,7 @@ impl Browser {
             ov.set_dl_open(false);
             return;
         }
+        ov.set_dl_bar(false);
         ov.set_dl_x(ui.get_cx() + ui.get_cw() - 8.0);
         ov.set_dl_y(ui.get_cy() + 8.0);
         ov.set_menu_open(false);

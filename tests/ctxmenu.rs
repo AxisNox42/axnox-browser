@@ -34,6 +34,15 @@ fn linked_image_shows_link_then_image_rows() {
 }
 
 #[test]
+fn dual_tab_row_only_where_it_fits() {
+    let t = Target { link: Some("https://a.com/x".into()), dual: true, ..Target::default() };
+    let rows = build(&t, &[], Nav::default(), "", false);
+    assert!(rows.iter().any(|r| r.cmd == PageCmd::OpenDual("https://a.com/x".into())));
+    let rows = build(&Target { link: Some("mailto:a@b.c".into()), ..t }, &[], Nav::default(), "", false);
+    assert!(!rows.iter().any(|r| matches!(r.cmd, PageCmd::OpenDual(_))));
+}
+
+#[test]
 fn missing_engine_rows_are_not_shown() {
     // a cross-origin image the engine cannot copy
     let t = Target { kind: Kind::Image, src: Some("data:image/png;base64,AA".into()), ..Target::default() };
@@ -65,8 +74,15 @@ fn page_rows_and_internal_pages() {
         ["뒤로", "앞으로", "새로 고침", "| 페이지 주소 복사", "다른 이름으로 저장", "인쇄", "| 보이는 화면 캡처해 복사", "보이는 화면 캡처해 저장", "| 검사"]
     );
     assert!(rows[0].enabled && !rows[1].enabled);
+    assert!(!rows.iter().any(|r| r.cmd == PageCmd::SiteGestures || r.cmd == PageCmd::SiteDark));
+    let dark = build(&Target { dark_off: Some(false), ..t.clone() }, &items, Nav::default(), "", false);
+    assert!(dark.iter().any(|r| r.cmd == PageCmd::SiteDark && r.label == lepton::menus::site_dark(false)));
+    for (off, word) in [(false, "끄기"), (true, "켜기")] {
+        let rows = build(&Target { gestures_off: Some(off), ..t.clone() }, &items, Nav::default(), "", false);
+        assert!(rows.iter().any(|r| r.cmd == PageCmd::SiteGestures && r.label.ends_with(word)));
+    }
 
-    let t = Target { page: "lepton://settings".into(), internal: true, ..Target::default() };
+    let t = Target { page: "lutra://settings".into(), internal: true, ..Target::default() };
     assert_eq!(labels(&build(&t, &items, Nav::default(), "", false)), ["뒤로", "앞으로", "새로 고침"]);
 }
 

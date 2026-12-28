@@ -76,7 +76,7 @@ extern "C-unwind" fn open_urls(_this: *mut AnyObject, _cmd: Sel, _app: *mut AnyO
         }
     }
     if !out.is_empty() {
-        push(Ev::Remote(out));
+        push(Ev::Remote(out, None));
     }
 }
 

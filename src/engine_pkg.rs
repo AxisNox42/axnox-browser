@@ -48,7 +48,7 @@ fn env_set(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
-/// `%LOCALAPPDATA%\Lepton\Engine` (or [`ROOT_ENV`]). Local, not roaming: 350 MB of binaries.
+/// `%LOCALAPPDATA%\Lutra\Engine` (or [`ROOT_ENV`]). Local, not roaming: 350 MB of binaries.
 pub fn root() -> PathBuf {
     if let Some(r) = env_set(ROOT_ENV) {
         return PathBuf::from(r);
@@ -57,7 +57,8 @@ pub fn root() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     #[cfg(not(windows))]
     let base = crate::store::data_dir().and_then(|d| d.parent().map(Path::to_path_buf));
-    base.unwrap_or_else(std::env::temp_dir).join(crate::APP_NAME).join("Engine")
+    // (the old name's folder while it could not be moved: a new one here would stop the move for good)
+    crate::store::app_dir(&base.unwrap_or_else(std::env::temp_dir)).join("Engine")
 }
 
 /// Where to download from: [`URL_ENV`] when set, else the manifest's address.

@@ -1,10 +1,10 @@
 import { Theme, Icons, Metrics } from "theme.slint";
-import { Bridge, Overlay, TabData, BarData, SuggestData, ExtData, DownloadData, PaneBox, DividerBox, MenuData, DragData, PartKind, TabLook, BarKind, BarEdge, DlLook, DlCmd, EngineBarData } from "bridge.slint";
-import { BarView, AutoBar, Hole, IconButton, TitleBar, WindowGrips, EngineBanner } from "parts.slint";
+import { Bridge, Overlay, TabData, BarData, SuggestData, ExtData, DownloadData, PaneBox, LoadingBox, DividerBox, MenuData, DragData, PartKind, TabLook, BarKind, BarEdge, DlLook, DlCmd, DualCmd, EngineBarData } from "bridge.slint";
+import { BarView, AutoBar, Hole, IconButton, TitleBar, WindowGrips, EngineBanner, LoadingView } from "parts.slint";
 import { AboutSlint, ScrollView } from "std-widgets.slint";
 export { FloatWindow } from "float.slint";
 
-export { Theme, Metrics, Bridge, Overlay, TabData, BarData, SuggestData, ExtData, DownloadData, PaneBox, DividerBox, MenuData, DragData, PartKind, TabLook, BarKind, BarEdge, DlLook, DlCmd, EngineBarData }
+export { Theme, Metrics, Bridge, Overlay, TabData, BarData, SuggestData, ExtData, DownloadData, PaneBox, LoadingBox, DividerBox, MenuData, DragData, PartKind, TabLook, BarKind, BarEdge, DlLook, DlCmd, DualCmd, EngineBarData }
 
 component MenuRow inherits Rectangle {
     in property <string> label;
@@ -66,6 +66,35 @@ component Popup inherits Rectangle {
     border-color: Theme.border;
     drop-shadow-blur: 16px;
     drop-shadow-color: #00000090;
+}
+
+component DualButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> on;
+    callback clicked();
+    width: 28px;
+    height: 28px;
+    border-radius: 14px;
+    background: on ? Theme.brand : ta.has-hover ? Theme.s3 : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-checked: on;
+    accessible-action-default => { root.clicked(); }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.icon;
+        stroke: on ? Theme.on-brand : Theme.text;
+        stroke-width: 1.6px;
+        stroke-line-cap: round;
+        fill: transparent;
+    }
 }
 
 component SmallButton inherits Rectangle {
@@ -183,6 +212,8 @@ export component MainWindow inherits Window {
     background: Theme.s1;
     default-font-family: Theme.font;
 
+    Rectangle { background: Bridge.redraw ? #00000000 : #01010100; }
+
     in property <[BarData]> top-bars;
     in property <[BarData]> bottom-bars;
     in property <[BarData]> left-bars;
@@ -295,6 +326,13 @@ export component MainWindow inherits Window {
                             border-radius: Theme.radius;
                         }
                     }
+                    for l in Bridge.loading-panes: LoadingView {
+                        x: l.x;
+                        y: l.y;
+                        width: l.w;
+                        height: l.h;
+                        data: l;
+                    }
                     for d[i] in Bridge.dividers: Rectangle {
                         x: d.x;
                         y: d.y;
@@ -308,6 +346,9 @@ export component MainWindow inherits Window {
                                 }
                             }
                             pointer-event(e) => {
+                                if (e.kind == PointerEventKind.down) {
+                                    dual-shown = false;
+                                }
                                 if (e.kind == PointerEventKind.up) {
                                     Bridge.divider-moved(i, d.row ? d.x + self.mouse-x - self.pressed-x : d.y + self.mouse-y - self.pressed-y, true);
                                 }
@@ -320,6 +361,17 @@ export component MainWindow inherits Window {
                             height: d.row ? 32px : 2px;
                             border-radius: 1px;
                             background: grip.has-hover || grip.pressed ? Theme.brand : Theme.text3;
+                            visible: !Bridge.dual-linked;
+                        }
+                        // linked: the handle in two bright halves
+                        for half in Bridge.dual-linked ? 2 : 0: Rectangle {
+                            property <length> along: half * 17px - 15px;
+                            x: d.row ? (parent.width - self.width) / 2 : parent.width / 2 + along;
+                            y: d.row ? parent.height / 2 + along : (parent.height - self.height) / 2;
+                            width: d.row ? 2px : 13px;
+                            height: d.row ? 13px : 2px;
+                            border-radius: 1px;
+                            background: Theme.brand;
                         }
                     }
                 }
@@ -405,6 +457,13 @@ export component MainWindow inherits Window {
             triggered => { keep = false; }
         }
         property <bool> shown: hovering || keep;
+        property <bool> linger;
+        changed shown => { if shown { linger = true; } }
+        Timer {
+            interval: Metrics.panel-linger;
+            running: linger && !shown;
+            triggered => { linger = false; }
+        }
         // the strip above the page, minus the notice and engine rows: those stay clickable
         // (the bar would slide over their buttons the moment the mouse reached them)
         property <length> rows-above: (root.notice != "" && !root.fullscreen ? Metrics.notice-h : 0px)
@@ -415,15 +474,15 @@ export component MainWindow inherits Window {
         }
         Hole {
             name: "title";
-            on: bar.visible;
+            on: Bridge.slides ? shown : bar.visible;
             hx: 0;
             hy: 0;
             hw: root.width;
-            hh: max(0px, bar.y + bar.height);
+            hh: Bridge.slides ? bar.height : max(0px, bar.y + bar.height);
         }
         bar := TitleBar {
-            y: shown ? 0px : -self.height;
-            visible: shown || self.y > -self.height;
+            y: shown || Bridge.slides ? 0px : -self.height;
+            visible: shown || (Bridge.slides ? linger : self.y > -self.height);
             animate y { duration: Theme.anim; easing: ease-out; }
             title: root.win-title;
             maximized: root.win-maximized;
@@ -537,13 +596,12 @@ export component MainWindow inherits Window {
                             }
                         }
                         accepted => {
-                            go(Overlay.sugg-index >= 0 && Overlay.sugg-index < Bridge.suggestions.length ? Bridge.suggestions[Overlay.sugg-index].url : self.text);
+                            go(Overlay.sugg-index >= 0 && Overlay.sugg-index < Bridge.suggestions.length
+                                ? (Bridge.suggestions[Overlay.sugg-index].action != "" ? Bridge.suggestions[Overlay.sugg-index].action : Bridge.suggestions[Overlay.sugg-index].url)
+                                : self.text);
                         }
                         // Focus also drops when the window does (a page that finishes loading takes
                         // it): closing is up to the app (Esc, a click elsewhere, Ev::ChromeBlur).
-                        changed has-focus => {
-                            Bridge.address-focused = self.has-focus;
-                        }
                         key-pressed(e) => {
                             if e.text == Key.DownArrow {
                                 Overlay.sugg-index = min(cmd-rows - 1, Overlay.sugg-index + 1);
@@ -564,7 +622,7 @@ export component MainWindow inherits Window {
                         x: 0;
                         height: parent.height;
                         vertical-alignment: center;
-                        text: Overlay.cmd-new ? "검색하거나 주소 입력 — 새 탭" : "검색하거나 주소 입력";
+                        text: Overlay.cmd-placeholder != "" ? Overlay.cmd-placeholder : Overlay.cmd-new ? "검색하거나 주소 입력 — 새 탭" : "검색하거나 주소 입력";
                         color: Theme.text3;
                         font-size: cmd-big ? Theme.font-size + 6px : Theme.font-size + 3px;
                     }
@@ -581,7 +639,7 @@ export component MainWindow inherits Window {
                     border-radius: Metrics.r-small;
                     background: i == Overlay.sugg-index ? Theme.s3 : sta.has-hover ? Theme.s2 : transparent;
                     sta := TouchArea {
-                        clicked => { go(s.url); }
+                        clicked => { go(s.action != "" ? s.action : s.url); }
                     }
                     HorizontalLayout {
                         padding-left: 12px;
@@ -624,6 +682,12 @@ export component MainWindow inherits Window {
                             color: Theme.text3;
                             font-size: cmd-big ? Theme.small + 1px : Theme.small;
                         }
+                        if s.hint != "": Text {
+                            vertical-alignment: center;
+                            text: s.hint;
+                            color: Theme.text3;
+                            font-size: cmd-big ? Theme.small : Theme.small - 1px;
+                        }
                     }
                 }
             }
@@ -635,7 +699,7 @@ export component MainWindow inherits Window {
     property <length> menu-h: Bridge.menu-rows.length * Metrics.menu-row + Bridge.menu-gaps * Metrics.menu-gap + 2 * Metrics.menu-pad;
     // menus stay inside the window (a short window would cut off their last rows)
     property <length> menu-top: max(Metrics.edge, min(Overlay.menu-y, root.height - menu-h - Metrics.edge));
-    property <length> menu-left: max(Metrics.edge, Overlay.menu-x - menu-w);
+    property <length> menu-left: max(Metrics.edge, min(Overlay.menu-at-pointer ? Overlay.menu-x : Overlay.menu-x - menu-w, root.width - menu-w - Metrics.edge));
     Hole {
         name: "menu";
         on: Overlay.menu-open;
@@ -764,6 +828,66 @@ export component MainWindow inherits Window {
         }
     }
 
+    // Buttons on the divider of two panes: out while the pointer rests on the divider (told by the
+    // app, app/src/cursor.rs: the pages on both sides are other windows)
+    property <bool> dual-shown;
+    property <DividerBox> dual-d: Bridge.dual-ready && Bridge.dividers.length > 0 ? Bridge.dividers[0] : { x: 0px, y: 0px, w: 0px, h: 0px, row: true };
+    property <length> dual-long: 3 * 28px + 2 * 4px;
+    property <length> dual-w: dual-d.row ? Metrics.dual-bar : dual-long;
+    property <length> dual-h: dual-d.row ? dual-long : Metrics.dual-bar;
+    property <length> dual-x: cx + dual-d.x + (dual-d.w - dual-w) / 2;
+    property <length> dual-y: cy + dual-d.y + (dual-d.h - dual-h) / 2;
+    property <bool> dual-can: Bridge.dual-ready && !root.fullscreen;
+    property <bool> dual-near: dual-can && !Bridge.cursor-down && Bridge.hit(cx + dual-d.x - 1px, cy + dual-d.y - 1px, dual-d.w + 2px, dual-d.h + 2px);
+    property <bool> dual-over: Bridge.hit(dual-x - 8px, dual-y - 8px, dual-w + 16px, dual-h + 16px);
+    changed dual-can => {
+        if !dual-can {
+            dual-shown = false;
+        }
+    }
+    // a pointer only passing from one page to the other doesn't call them
+    Timer {
+        interval: 120ms;
+        running: dual-near && !dual-shown;
+        triggered => { dual-shown = true; }
+    }
+    Timer {
+        interval: 350ms;
+        running: dual-shown && !dual-near && !dual-over;
+        triggered => { dual-shown = false; }
+    }
+    Hole {
+        name: "dual";
+        on: dual-shown;
+        hx: dual-x;
+        hy: dual-y;
+        hw: dual-w;
+        hh: dual-h;
+    }
+    if dual-shown: Rectangle {
+        x: dual-x;
+        y: dual-y;
+        width: dual-w;
+        height: dual-h;
+        border-radius: Metrics.dual-bar / 2;
+        background: Theme.s2;
+        border-width: 1px;
+        border-color: Theme.border;
+        TouchArea { }
+        for b[i] in [
+            { icon: Icons.swap, label: "자리 바꾸기", cmd: DualCmd.swap },
+            { icon: Icons.link, label: "링크를 옆 칸에서 열기", cmd: DualCmd.link },
+            { icon: Icons.apart, label: "나누기 풀기", cmd: DualCmd.ungroup },
+        ]: DualButton {
+            x: dual-d.row ? 4px : 4px + i * 28px;
+            y: dual-d.row ? 4px + i * 28px : 4px;
+            icon: b.icon;
+            label: b.label;
+            on: b.cmd == DualCmd.link && Bridge.dual-linked;
+            clicked => { Bridge.dual(b.cmd); }
+        }
+    }
+
     // Find in page (drawn here when the engine has no bar of its own)
     property <length> find-w: 360px;
     property <length> find-h: 44px;
@@ -884,7 +1008,9 @@ export component MainWindow inherits Window {
     property <int> dl-rows: min(Metrics.dl-rows, max(1, Bridge.downloads.length));
     property <length> dl-h: Metrics.dl-head + dl-rows * Metrics.dl-row + Metrics.dl-line + Metrics.dl-foot + 2 * Metrics.menu-pad + 4px;
     property <length> dl-left: max(Metrics.edge, min(Overlay.dl-x - dl-w, root.width - dl-w - Metrics.edge));
-    property <length> dl-top: min(Overlay.dl-y, max(Metrics.edge, root.height - dl-h - Metrics.edge));
+    // its button sits at the bottom of the sidebar: the panel opens above it
+    property <bool> dl-up: Overlay.dl-bar && Overlay.dl-y > root.height / 2;
+    property <length> dl-top: dl-up ? max(Metrics.edge, Overlay.dl-y - Metrics.button * Theme.density - 8px - dl-h) : min(Overlay.dl-y, max(Metrics.edge, root.height - dl-h - Metrics.edge));
     Hole {
         name: "downloads";
         on: Overlay.dl-open;

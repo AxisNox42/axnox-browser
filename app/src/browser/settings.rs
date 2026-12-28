@@ -4,10 +4,12 @@ use lepton::store::{LAYOUT_SIDE, LAYOUT_TOP};
 
 impl Browser {
     /// Puts the layout for the current settings (and pack) on the window.
-    pub(super) fn apply_layout(&self) {
+    pub(super) fn apply_layout(&mut self) {
         let Some(ui) = self.ui() else { return };
         let l = window_layout(self.pack_layout.as_ref(), &self.settings);
         chrome::apply_layout(&ui, &l, self.settings.compact, self.settings.tabs_top());
+        self.menu_site_off.set(chrome::NO_SITE);
+        self.prune_auto_holes();
     }
 
     pub(super) fn toggle_compact(&mut self) {
@@ -26,6 +28,85 @@ impl Browser {
         self.apply_settings(s);
     }
 
+    /// Are mouse gestures off on this address's website? None: not a website, or no gestures.
+    pub(super) fn site_gestures_off(&self, url: &str) -> Option<bool> {
+        #[cfg(all(windows, feature = "cef"))]
+        return lepton::gesture::site(url).map(|s| crate::gesture::site_off(&s));
+        #[cfg(not(all(windows, feature = "cef")))]
+        {
+            let _ = url;
+            None
+        }
+    }
+
+    /// "이 사이트에서 마우스 제스처 끄기 / 켜기" for the page of tab `id`.
+    pub(super) fn toggle_site_gestures(&mut self, id: TabId) {
+        let url = self.tabs.get(id).map(|t| t.url.clone()).unwrap_or_default();
+        let (Some(site), Some(off)) = (lepton::gesture::site(&url), self.site_gestures_off(&url)) else {
+            self.notice_short("마우스 제스처는 웹사이트에서만 끄고 켤 수 있습니다");
+            return;
+        };
+        let mut s = self.settings.clone();
+        let before = s.gesture_off_sites.len();
+        if off {
+            s.gesture_off_sites.retain(|e| lepton::gesture::covering(std::slice::from_ref(e), &site).is_none());
+        } else if !self.private {
+            s.gesture_off_sites.push(site.clone());
+        }
+        #[cfg(all(windows, feature = "cef"))]
+        if off || self.private {
+            crate::gesture::set_private_off(&site, !off);
+        }
+        // a private window's choice is not written down
+        if s.gesture_off_sites.len() != before {
+            self.apply_settings(s);
+        }
+        self.refresh_chrome();
+        self.notice_short(&match (off, self.private) {
+            (true, _) => format!("{site}에서 마우스 제스처를 다시 켰습니다"),
+            (false, false) => format!("{site}에서 마우스 제스처를 껐습니다"),
+            (false, true) => format!("{site}에서 브라우저를 닫을 때까지 마우스 제스처를 껐습니다"),
+        });
+    }
+
+    /// Is recoloring light pages dark off on this address's website? None: not a website, or the
+    /// setting is not in use.
+    pub(super) fn site_dark_off(&self, url: &str) -> Option<bool> {
+        #[cfg(all(windows, feature = "cef"))]
+        return lepton::gesture::site(url).filter(|_| crate::webview::dark::on()).map(|s| crate::webview::dark::site_off(&s));
+        #[cfg(not(all(windows, feature = "cef")))]
+        {
+            let _ = url;
+            None
+        }
+    }
+
+    /// "이 사이트는 어둡게 바꾸지 않기 / 이 사이트도 어둡게 바꾸기" for the page of tab `id`.
+    pub(super) fn toggle_site_dark(&mut self, id: TabId) {
+        let url = self.tabs.get(id).map(|t| t.url.clone()).unwrap_or_default();
+        let (Some(site), Some(off)) = (lepton::gesture::site(&url), self.site_dark_off(&url)) else { return };
+        let mut s = self.settings.clone();
+        let before = s.dark_off_sites.len();
+        if off {
+            s.dark_off_sites.retain(|e| lepton::gesture::covering(std::slice::from_ref(e), &site).is_none());
+        } else if !self.private {
+            s.dark_off_sites.push(site.clone());
+        }
+        #[cfg(all(windows, feature = "cef"))]
+        if off || self.private {
+            crate::webview::dark::set_private_off(&site, !off);
+        }
+        if s.dark_off_sites.len() != before {
+            self.apply_settings(s);
+        }
+        self.refresh_chrome();
+        self.notice_short(&match (off, self.private) {
+            (true, _) => format!("{site}에서도 어둡게 바꿉니다"),
+            (false, false) => format!("{site}에서는 원래 색으로 보입니다"),
+            (false, true) => format!("{site}에서는 브라우저를 닫을 때까지 원래 색으로 보입니다"),
+        });
+    }
+
     pub fn apply_settings(&mut self, s: Settings) {
         if s.download_dir != self.settings.download_dir {
             if let Some(p) = self.active_page() {
@@ -33,6 +114,10 @@ impl Browser {
             }
         }
         dl::set_ask(s.download_ask);
+        #[cfg(all(windows, feature = "cef"))]
+        crate::gesture::set(&s);
+        #[cfg(all(windows, feature = "cef"))]
+        crate::webview::dark::set(&s);
         #[cfg(target_os = "macos")]
         if s.adblock != self.settings.adblock {
             if let Some(p) = self.active_page() {
@@ -53,7 +138,7 @@ impl Browser {
                 crate::webview::profile::set_tracking(&p.webview(), &s.tracking);
                 #[cfg(feature = "cef")]
                 if (s.tracking == "strict") != crate::webview::third_party_blocked() {
-                    self.notice("추적 방지 바꾼 내용은 Lepton을 다시 시작하면 적용됩니다");
+                    self.notice("추적 방지 바꾼 내용은 Lutra를 다시 시작하면 적용됩니다");
                 }
             }
         }
@@ -77,6 +162,7 @@ impl Browser {
             || s.tab_layout != self.settings.tab_layout
             || s.sidebar_width != self.settings.sidebar_width;
         self.settings = s;
+        self.refresh_chrome();
         if relayout {
             self.apply_layout();
             self.refresh_tabs();

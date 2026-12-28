@@ -1,6 +1,6 @@
 //! CEF downloads: each one is reported to the app (started / progress / state) and kept for
 //! pause, resume and cancel. The engine shows no download UI of its own in a child page.
-use crate::events::{push, DlEv, Ev};
+use crate::events::{push, DlEv, Ev, PageEv};
 use cef::*;
 use lepton::downloads::State;
 use lepton::tabs::TabId;
@@ -64,6 +64,15 @@ pub(crate) fn handler(tab: Rc<Cell<TabId>>) -> DownloadHandler {
     Downloads::new(tab)
 }
 
+/// The store's own install fetching its file (webstore.js takes that button over, this is for when
+/// it could not): the page it is for. Chromium must not finish it: it then looks for a tab in a
+/// Chrome window that has none, and crashes.
+fn store_install(browser: Option<&mut Browser>, item: &DownloadItem) -> Option<String> {
+    let mime = CefString::from(&item.mime_type()).to_string();
+    let page = CefString::from(&browser?.main_frame()?.url()).to_string();
+    lepton::extensions::is_store_install(&mime, &page).then_some(page)
+}
+
 fn state_of(item: &DownloadItem) -> (State, String) {
     if item.is_complete() == 1 {
         (State::Done, String::new())
@@ -91,8 +100,13 @@ wrap_download_handler! {
             1
         }
 
-        fn on_before_download(&self, _browser: Option<&mut Browser>, item: Option<&mut DownloadItem>, suggested_name: Option<&CefString>, callback: Option<&mut BeforeDownloadCallback>) -> i32 {
+        fn on_before_download(&self, browser: Option<&mut Browser>, item: Option<&mut DownloadItem>, suggested_name: Option<&CefString>, callback: Option<&mut BeforeDownloadCallback>) -> i32 {
             let (Some(item), Some(cb)) = (item, callback) else { return 0 };
+            if let Some(page) = store_install(browser, item) {
+                // left alone it is cancelled, and the store's own install ends there
+                push(Ev::Page(self.tab.get(), PageEv::StoreAdd(page)));
+                return 1;
+            }
             let name = suggested_name.map(|s| s.to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "download".into());
             let path = free_path(&folder(), &name);
             let id = NEXT.with(|c| c.replace(c.get() + 1));

@@ -88,8 +88,8 @@ fn default_is_left_sidebar_with_vertical_tabs() {
     assert!(l.bars(Edge::Top).is_empty());
     let left = l.bar(Edge::Left).unwrap();
     assert_eq!(left.mode, BarMode::Fixed);
-    // the tab list, then the settings button at the bottom
-    assert_eq!(left.items[left.items.len() - 2..], [Item::Tabs, Item::Settings]);
+    // the tab list, then settings and downloads at the bottom
+    assert_eq!(left.items[left.items.len() - 3..], [Item::Tabs, Item::Settings, Item::Downloads]);
     assert!(left.items.contains(&Item::Address));
 }
 
@@ -138,10 +138,10 @@ fn vertical_rows_group_buttons() {
     assert_eq!(
         items,
         vec![
-            vec![Item::Back, Item::Forward, Item::Reload, Item::Spacer, Item::Extensions, Item::Downloads, Item::Menu],
+            vec![Item::Back, Item::Forward, Item::Reload, Item::Spacer, Item::Extensions, Item::Menu],
             vec![Item::Address],
             vec![Item::Tabs],
-            vec![Item::Settings],
+            vec![Item::Settings, Item::Downloads],
         ]
     );
     assert!(!r[3].stretches());

@@ -57,9 +57,15 @@ export global Metrics {
     // bars
     out property <length> collapsed-bar: 14px;
     out property <length> panel-inset: 6px;
+    // a panel the app slides out (Bridge.slides) stays drawn this long underneath
+    out property <duration> panel-linger: 150ms;
     out property <duration> panel-grace: 350ms;
     // compact: how long the pointer rests in the window off an open-at-start panel before it goes
     out property <duration> peek-grace: 1200ms;
+    // compact: the longest a panel stays out by itself with the pointer never on it
+    out property <duration> peek-max: 8s;
+    // a drag with no button held and no movement for this long has lost its release
+    out property <duration> drag-lost: 1500ms;
     // compact: slack around a shown panel before the pointer counts as off it (no flicker)
     out property <length> keep-margin: 8px;
     out property <length> notice-h: 30px;
@@ -91,6 +97,8 @@ export global Metrics {
     out property <length> ext-row: 36px;
     out property <int> ext-rows: 8;
 
+    // the buttons on the divider of a split: how wide their capsule is
+    out property <length> dual-bar: 36px;
     // search bar: half the page area within these; bigger on a wide page
     out property <length> search-min: 640px;
     out property <length> search-max: 960px;
@@ -112,12 +120,16 @@ export global Icons {
     // a gear with eight teeth and a hole
     out property <string> settings: "M18.94 10.08 L21.36 10.37 L21.36 13.63 L18.94 13.92 L18.26 15.55 L19.77 17.46 L17.46 19.77 L15.55 18.26 L13.92 18.94 L13.63 21.36 L10.37 21.36 L10.08 18.94 L8.45 18.26 L6.54 19.77 L4.23 17.46 L5.74 15.55 L5.06 13.92 L2.64 13.63 L2.64 10.37 L5.06 10.08 L5.74 8.45 L4.23 6.54 L6.54 4.23 L8.45 5.74 L10.08 5.06 L10.37 2.64 L13.63 2.64 L13.92 5.06 L15.55 5.74 L17.46 4.23 L19.77 6.54 L18.26 8.45 Z M15 12 A3 3 0 1 1 14.99 11.9";
     out property <string> speaker: "M4 9 L8 9 L13 5 L13 19 L8 15 L4 15 Z M16.5 9 Q18.5 12 16.5 15";
+    out property <string> speaker-off: "M4 9 L8 9 L13 5 L13 19 L8 15 L4 15 Z M16 9 L21 15 M21 9 L16 15";
     out property <string> chevron-down: "M6 9 L12 15 L18 9";
     out property <string> chevron-up: "M6 15 L12 9 L18 15";
     out property <string> chevron-right: "M9 6 L15 12 L9 18";
     out property <string> download: "M12 4 L12 15 M7 10 L12 15 L17 10 M5 19 L19 19";
     out property <string> extension: "M4 8 L9 8 A2.5 2.5 0 1 1 14 8 L19 8 L19 12 A2.5 2.5 0 1 1 19 17 L19 21 L4 21 Z";
     out property <string> folder: "M4 6 L10 6 L12 8 L20 8 L20 18 L4 18 Z";
+    out property <string> swap: "M4 9 L20 9 M16 5 L20 9 M20 15 L4 15 M8 19 L4 15";
+    out property <string> link: "M9 15 L15 9 M11 7 L13 5 A4 4 0 0 1 19 11 L17 13 M13 17 L11 19 A4 4 0 0 1 5 13 L7 11";
+    out property <string> apart: "M4 5 L10 5 L10 19 L4 19 Z M14 5 L20 5 L20 19 L14 19 Z";
     out property <string> pause: "M9 6 L9 18 M15 6 L15 18";
     out property <string> play: "M8 5 L18 12 L8 19 Z";
     out property <string> retry: "M5 12 A7 7 0 1 0 7.05 7.05 M5 4 L5 9 L10 9";

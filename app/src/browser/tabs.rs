@@ -9,13 +9,14 @@ impl Browser {
     /// `url` None: an empty page, for a popup the engine loads itself.
     pub(super) fn create_page_at(&mut self, id: TabId, url: Option<&str>) {
         let Some(ui) = self.ui() else { return };
-        let first = self.engine.is_new();
+        let first = self.engine.borrow().is_new();
         let Some(hwnd) = platform::main_hwnd(ui.window()) else {
             crate::log::line("create_page: no window handle");
             return;
         };
         crate::log::line(&format!("create_page {id} {}", url.map(chrome::icon_key).unwrap_or_default()));
-        match Page::create(&mut self.engine, &platform::Parent(hwnd), id, url) {
+        let created = Page::create(&mut self.engine.borrow_mut(), &platform::Parent(hwnd), id, url, self.private);
+        match created {
             Ok(p) => {
                 if first {
                     #[cfg(target_os = "macos")]
@@ -26,11 +27,17 @@ impl Browser {
                 }
                 // every new view sets the profile's color scheme to dark: put the choice back
                 crate::webview::profile::set_color_scheme(&p.webview(), &self.settings.page_theme);
+                #[cfg(all(windows, feature = "cef"))]
+                p.start_dark();
                 if self.settings.zoom != 100 {
                     p.set_zoom(self.settings.zoom);
                 }
+                if self.tabs.get(id).is_some_and(|t| t.muted) {
+                    p.set_muted(true);
+                }
                 self.pages.insert(id, p);
                 self.unpainted.insert(id);
+                self.loading_start(id);
                 Timer::single_shot(tuning::REVEAL_AFTER, move || push(Ev::Page(id, PageEv::Reveal)));
                 if self.floats.get(&id).is_some_and(|w| w.hwnd().is_some()) {
                     self.attach_page(id);
@@ -71,6 +78,29 @@ impl Browser {
         self.open_command(true);
     }
 
+    pub(super) fn duplicate_tab(&mut self, id: TabId) {
+        if let Some(url) = self.tabs.get(id).map(|t| t.url.clone()) {
+            self.activate(id);
+            self.open_tab(&url, true, true);
+        }
+    }
+
+    pub(super) fn set_muted(&mut self, id: TabId, muted: bool) {
+        if let Some(t) = self.tabs.get_mut(id) {
+            t.muted = muted;
+        }
+        if let Some(p) = self.pages.get(&id) {
+            p.set_muted(muted);
+        }
+        self.refresh_tabs();
+    }
+
+    pub(super) fn toggle_mute(&mut self, id: TabId) {
+        if let Some(muted) = self.tabs.get(id).map(|t| !t.muted) {
+            self.set_muted(id, muted);
+        }
+    }
+
     pub(super) fn active_is_blank(&self) -> bool {
         self.tabs.active().and_then(|a| self.tabs.get(a)).is_some_and(|t| pages::is_newtab(&t.url))
     }
@@ -105,6 +135,9 @@ impl Browser {
             Action::Restore(id) => {
                 let url = self.tabs.get(id).map(|t| t.url.clone()).unwrap_or_default();
                 self.meta.remove(&id);
+                if self.scrolls.get(&id).is_some_and(|(u, _)| *u == url) {
+                    self.scroll_back.insert(id);
+                }
                 self.create_page(id, &url);
             }
             Action::Thaw(id) => {
@@ -191,6 +224,8 @@ impl Browser {
         self.drop_page(id);
         self.unpainted.remove(&id);
         self.meta.remove(&id);
+        self.scrolls.remove(&id);
+        self.scroll_back.remove(&id);
         let was_active = self.tabs.active() == Some(id);
         let pane = self.leave_group(id).filter(|_| was_active);
         let mut next = self.tabs.close(id, self.now());
@@ -234,15 +269,34 @@ impl Browser {
 
     /// Moves a side-list row (a tab, or a whole split group) to row `row` of a section.
     pub(super) fn place_row(&mut self, id: TabId, row: usize, pinned: bool) {
-        let ids = match self.board.group_of(id) {
+        let ids: Vec<TabId> = match self.board.group_of(id) {
             Some(g) => {
                 let set = self.board.members(g.id);
                 self.tabs.list().iter().map(|t| t.id).filter(|t| set.contains(t)).collect()
             }
             None => vec![id],
         };
+        let mut target_folder = None;
+        let mut tab_row = row;
+        if pinned && !self.settings.tabs_top() && !self.folders.is_empty() {
+            let (space_rows, _) = self.space_display(true);
+            match space_rows.get(row) {
+                Some(view::SpaceRow::Folder(fid)) => {
+                    target_folder = Some(*fid);
+                    if let Some(f) = self.folders.iter_mut().find(|f| f.id == *fid) {
+                        f.open = true;
+                    }
+                }
+                Some(view::SpaceRow::Tab(_, fid)) => target_folder = *fid,
+                None => target_folder = None,
+            }
+            tab_row = space_rows.iter().take(row).filter(|r| matches!(r, view::SpaceRow::Tab(..))).count();
+        }
         let board = &self.board;
-        self.tabs.place_block(&ids, row, pinned, &|t| board.group_of(t).map(|g| g.id));
+        self.tabs.place_block(&ids, tab_row, pinned, &|t| board.group_of(t).map(|g| g.id));
+        for &tid in &ids {
+            self.tabs.set_folder(tid, if pinned { target_folder } else { None });
+        }
         self.refresh_tabs();
         self.changed();
     }
@@ -263,6 +317,18 @@ impl Browser {
             for a in acts {
                 self.act(a);
             }
+            self.refresh_tabs();
+        }
+    }
+
+    /// The tab to close first when Lutra uses too much memory, and how long it was unseen.
+    pub fn idle_longest(&self) -> Option<(u64, TabId)> {
+        self.tabs.idle_longest(self.now(), tuning::MEMORY_MIN_IDLE_S / self.policy_scale)
+    }
+
+    pub fn discard_for_memory(&mut self, id: TabId) {
+        if let Some(a) = self.tabs.unload(id, self.now()) {
+            self.act(a);
             self.refresh_tabs();
         }
     }

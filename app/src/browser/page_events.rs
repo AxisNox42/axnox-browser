@@ -7,8 +7,17 @@ impl Browser {
         let active = self.tabs.active() == Some(id);
         match pe {
             PageEv::Url(url) => {
+                self.loading_answered(id);
+                self.dual_loaded(id);
                 if let Some(t) = self.tabs.get_mut(id) {
                     t.url = url.clone();
+                }
+                if self.scroll_back.remove(&id) {
+                    if let (Some((at, y)), Some(p)) = (self.scrolls.get(&id), self.pages.get(&id)) {
+                        if *at == url && *y > 0.0 {
+                            p.eval(&format!("{}({y})", include_str!("../inject/scrollback.js").trim_end()));
+                        }
+                    }
                 }
                 if let Some(h) = self.history.as_ref().filter(|_| self.settings.save_history) {
                     let title = self.tabs.get(id).map(|t| t.title.clone()).unwrap_or_default();
@@ -53,8 +62,13 @@ impl Browser {
                 self.cover_painted(id, seq);
                 return;
             }
+            PageEv::Slow => {
+                self.loading_slow(id);
+                return;
+            }
             PageEv::Reveal => {
-                if self.unpainted.remove(&id) {
+                if self.unpainted.contains(&id) && self.loading_enough(id) {
+                    self.unpainted.remove(&id);
                     self.reveal(id);
                 }
                 return;
@@ -65,6 +79,7 @@ impl Browser {
                     self.reveal(id);
                 }
                 if !on {
+                    self.dual_loaded(id);
                     self.refresh_eco();
                 }
             }
@@ -98,8 +113,23 @@ impl Browser {
             }
             PageEv::Audible(on) => self.tabs.set_audible(id, on, now),
             PageEv::Pip(cmd) => self.pip_event(id, cmd),
-            PageEv::FormDirty(on) => self.tabs.set_form_dirty(id, on, now),
+            PageEv::FormDirty(on) => {
+                self.tabs.set_form_dirty(id, on, now);
+                self.sync_dual();
+            }
+            PageEv::Scrolled(y) => {
+                if let Some(t) = self.tabs.get(id) {
+                    self.scrolls.insert(id, (t.url.clone(), y));
+                }
+                return;
+            }
             PageEv::Menu(m) => return self.page_menu(id, m),
+            PageEv::DualLink(url) => return self.dual_link(id, &url),
+            PageEv::OpenLink(url, front) => {
+                self.open_tab(&url, true, front);
+                return;
+            }
+            PageEv::Gesture(a) => return self.gesture(id, a),
             PageEv::Captured(png, copy) => return self.captured(id, png, copy),
             PageEv::Found(at, of) => return self.found(id, at, of),
             PageEv::FindPress => return self.find_again(id),

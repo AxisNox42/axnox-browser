@@ -172,7 +172,8 @@ impl Browser {
         match r {
             Ok(id) => {
                 let m = s.manifest;
-                self.ext_say(format!("{} 추가됨 · 열려 있던 페이지는 다시 볼 때 새로 고쳐 적용합니다", m.name), false);
+                let how = if cfg!(feature = "cef") { "Lutra를 다시 시작하면 동작합니다" } else { "열려 있던 페이지는 다시 볼 때 새로 고쳐 적용합니다" };
+                self.ext_say(format!("{} 추가됨 · {how}", m.name), false);
                 self.ext.list.put(Record {
                     id,
                     key: s.key,
@@ -428,7 +429,8 @@ impl Browser {
         let Some(hwnd) = platform::main_hwnd(ui.window()) else { return };
         self.ext.popup = None;
         let tab = self.tabs.active().and_then(|a| self.tabs.get(a)).map(|t| pages::to_load(&t.url)).unwrap_or_default();
-        match Page::create_popup(&mut self.engine, &platform::Parent(hwnd), POPUP, url, &tab) {
+        let created = Page::create_popup(&mut self.engine.borrow_mut(), &platform::Parent(hwnd), POPUP, url, &tab);
+        match created {
             Ok(p) => {
                 crate::webview::profile::set_color_scheme(&p.webview(), &self.settings.page_theme);
                 self.ext.popup = Some(p);
@@ -502,6 +504,12 @@ impl Browser {
                 self.ext_close_popup();
                 let from = self.tabs.active().unwrap_or(POPUP);
                 self.open_popup(from, &url, popup.as_deref());
+            }
+            PageEv::OpenLink(url, front) => {
+                if front {
+                    self.ext_close_popup();
+                }
+                self.open_tab(&url, true, front);
             }
             PageEv::CloseWindow => self.ext_close_popup(),
             _ => {}

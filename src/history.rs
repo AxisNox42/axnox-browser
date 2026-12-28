@@ -1,11 +1,20 @@
 //! Visited pages (SQLite), used for address bar suggestions.
 use rusqlite::{params, Connection};
+use serde::Serialize;
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Suggestion {
     pub url: String,
     pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Entry {
+    pub url: String,
+    pub title: String,
+    pub count: i64,
+    pub last_at: i64,
 }
 
 pub struct History {
@@ -57,6 +66,32 @@ impl History {
     pub fn clear(&self) -> Result<(), String> {
         self.db.execute("DELETE FROM visits", []).map_err(err)?;
         Ok(())
+    }
+
+    /// Forgets one visited URL.
+    pub fn delete(&self, url: &str) -> Result<(), String> {
+        self.db.execute("DELETE FROM visits WHERE url = ?1", params![url]).map_err(err)?;
+        Ok(())
+    }
+
+    /// Visited pages matching `query` (empty: all), most recent first.
+    pub fn recent(&self, query: &str, limit: usize) -> Result<Vec<Entry>, String> {
+        let escaped = query.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let pat = format!("%{escaped}%");
+        let mut st = self
+            .db
+            .prepare_cached(
+                "SELECT url, title, count, last_at FROM visits
+                 WHERE url LIKE ?1 ESCAPE '\\' OR title LIKE ?1 ESCAPE '\\'
+                 ORDER BY last_at DESC LIMIT ?2",
+            )
+            .map_err(err)?;
+        let rows = st
+            .query_map(params![pat, limit as i64], |r| {
+                Ok(Entry { url: r.get(0)?, title: r.get(1)?, count: r.get(2)?, last_at: r.get(3)? })
+            })
+            .map_err(err)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(err)
     }
 
     /// Sets the title of a page already visited (titles arrive after the URL).

@@ -6,14 +6,33 @@ impl Browser {
     pub(super) fn menu(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::NewTab => self.new_tab(),
+            Cmd::NewWindow => push(Ev::OpenWindow { private: false }),
+            Cmd::NewPrivateWindow => push(Ev::OpenWindow { private: true }),
+            Cmd::SearchTabs => self.open_tab_search(),
+            Cmd::Dual => {
+                if let Some(a) = self.tabs.active() {
+                    self.dual_tab(a);
+                }
+            }
             Cmd::Reopen => self.reopen(),
             Cmd::Downloads => self.show_downloads(true),
+            Cmd::History => self.open_internal(pages::HISTORY),
             Cmd::Extensions => self.open_internal(pages::EXTENSIONS),
             Cmd::Find => self.open_find(),
             Cmd::DevTools => self.active_page().map_or((), Page::devtools),
             Cmd::Compact => self.toggle_compact(),
             Cmd::TabSide => self.toggle_tab_side(),
             Cmd::Fullscreen => self.toggle_fullscreen(),
+            Cmd::SiteGestures => {
+                if let Some(a) = self.tabs.active() {
+                    self.toggle_site_gestures(a);
+                }
+            }
+            Cmd::SiteDark => {
+                if let Some(a) = self.tabs.active() {
+                    self.toggle_site_dark(a);
+                }
+            }
             Cmd::Help => self.open_internal(pages::HELP),
             Cmd::News => self.open_internal(pages::NEWS),
             Cmd::Settings => self.open_settings(),
@@ -23,12 +42,7 @@ impl Browser {
                     ui.global::<Overlay>().set_about_open(true);
                 }
             }
-            Cmd::Quit => {
-                if self.confirm_quit() {
-                    self.shutdown();
-                    let _ = slint::quit_event_loop();
-                }
-            }
+            Cmd::Quit => push(Ev::QuitAll),
         }
     }
 
@@ -36,6 +50,8 @@ impl Browser {
     pub(super) fn tab_menu(&mut self, id: TabId, cmd: TabCmd) {
         match cmd {
             TabCmd::Save(on) => self.save_in_space(id, on),
+            TabCmd::Folder(fid) => self.move_to_folder(id, fid),
+            TabCmd::Dual => self.dual_tab(id),
             TabCmd::Right => self.split_with(id, Side::Right),
             TabCmd::Down => self.split_with(id, Side::Bottom),
             TabCmd::Float => {
@@ -50,6 +66,8 @@ impl Browser {
                 self.activate(id);
                 self.ungroup();
             }
+            TabCmd::Duplicate => self.duplicate_tab(id),
+            TabCmd::Mute(on) => self.set_muted(id, on),
             TabCmd::Reload => {
                 self.activate(id);
                 if let Some(p) = self.pages.get(&id) {
@@ -85,6 +103,51 @@ impl Browser {
         }
     }
 
+    /// A mouse gesture drawn on page `id`.
+    pub(super) fn gesture(&mut self, id: TabId, a: lepton::gesture::Action) {
+        use lepton::gesture::Action;
+        // the other half of a split: what was drawn on is what it is about
+        if self.tabs.active() != Some(id) {
+            self.activate(id);
+        }
+        match a {
+            Action::Back => self.active_page().map_or((), Page::back),
+            Action::Forward => self.active_page().map_or((), Page::forward),
+            Action::Reload => self.active_page().map_or((), Page::reload),
+            Action::Home => {
+                if let Some(p) = self.active_page() {
+                    p.navigate(pages::NEWTAB);
+                    self.open_command(true);
+                }
+            }
+            Action::Top => self.scroll("top"),
+            Action::Bottom => self.scroll("bottom"),
+            Action::PageUp => self.scroll("up"),
+            Action::PageDown => self.scroll("down"),
+            Action::Duplicate => self.duplicate_tab(id),
+            Action::Dual => self.dual_tab(id),
+            Action::Maximize => {
+                if let Some(ui) = self.ui().filter(|ui| !ui.window().is_fullscreen()) {
+                    ui.window().set_maximized(!ui.window().is_maximized());
+                }
+            }
+            Action::Minimize => {
+                if let Some(ui) = self.ui() {
+                    ui.window().set_minimized(true);
+                }
+            }
+            Action::Nothing => {}
+            Action::Key(k) => self.key(id, k),
+        }
+    }
+
+    /// Scrolls the page (or the box in its middle that scrolls instead of it).
+    fn scroll(&self, to: &str) {
+        if let Some(p) = self.active_page() {
+            p.eval(&format!("({})({to:?})", include_str!("../inject/scroll.js")));
+        }
+    }
+
     pub(super) fn key(&mut self, from: TabId, k: Shortcut) {
         // in a floating window, keys about "this tab" act on that window's tab
         if self.board.float_of(from).is_some() {
@@ -97,6 +160,8 @@ impl Browser {
         }
         match k {
             Shortcut::NewTab => self.new_tab(),
+            Shortcut::NewWindow => push(Ev::OpenWindow { private: false }),
+            Shortcut::NewPrivateWindow => push(Ev::OpenWindow { private: true }),
             Shortcut::CloseTab => {
                 if let Some(id) = self.tabs.active() {
                     self.close_tab(id);
@@ -121,6 +186,7 @@ impl Browser {
             Shortcut::Compact => self.toggle_compact(),
             Shortcut::Fullscreen => self.toggle_fullscreen(),
             Shortcut::Downloads => self.show_downloads(true),
+            Shortcut::History => self.open_internal(pages::HISTORY),
             Shortcut::SplitRight => self.split_new(Side::Right),
             Shortcut::SplitDown => self.split_new(Side::Bottom),
             Shortcut::Ungroup => self.ungroup(),
@@ -129,6 +195,33 @@ impl Browser {
                     self.pip_tab(a);
                 }
             }
+            Shortcut::MuteTab => {
+                if let Some(a) = self.tabs.active() {
+                    self.toggle_mute(a);
+                }
+            }
+            Shortcut::SearchTabs => self.open_tab_search(),
+            Shortcut::Palette => self.open_palette(),
+            Shortcut::Bookmark => self.toggle_bookmark(),
+        }
+    }
+
+    pub(super) fn toggle_bookmark(&mut self) {
+        let Some(id) = self.tabs.active() else { return };
+        let Some(t) = self.tabs.get(id) else { return };
+        let url = t.url.clone();
+        let title = t.title.clone();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let added = self.bookmarks.toggle(&url, &title, now);
+        if !self.private {
+            let _ = save_json(&self.data.join(files::BOOKMARKS), &self.bookmarks);
+        }
+        if let Some(ui) = self.ui() {
+            let msg = if added { "북마크에 추가했습니다" } else { "북마크에서 해제했습니다" };
+            ui.set_notice(msg.into());
         }
     }
 }

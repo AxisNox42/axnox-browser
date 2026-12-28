@@ -1,10 +1,10 @@
-//! Internal pages: `https://lepton.localhost/…` (shown as `lepton://…`) answered from the app,
+//! Internal pages: `https://lutra.localhost/…` (shown as `lutra://…`) answered from the app,
 //! the same files wry served to WebView2 (`pages::serve`).
 use cef::*;
 use std::sync::{Arc, Mutex};
 
 pub(super) fn register() {
-    for host in ["lepton.localhost", "axnox.localhost"] {
+    for host in ["lutra.localhost", "lepton.localhost", "axnox.localhost"] {
         let mut f = Factory::new();
         register_scheme_handler_factory(Some(&CefString::from("https")), Some(&CefString::from(host)), Some(&mut f));
     }

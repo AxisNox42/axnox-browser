@@ -174,7 +174,7 @@ fn live_store_has_every_recommended_one() {
 fn records_follow_a_moved_data_folder() {
     use lepton::extensions::{List, Record};
     let t = tempfile::tempdir().unwrap();
-    let new_root = t.path().join("Lepton").join("extensions");
+    let new_root = t.path().join("Lutra").join("extensions");
     std::fs::create_dir_all(new_root.join("123").join("ext")).unwrap();
     let mut list = List::default();
     list.put(Record {
@@ -186,4 +186,14 @@ fn records_follow_a_moved_data_folder() {
     assert_eq!(list.relocate(&new_root), vec!["a".to_string()]);
     assert_eq!(list.get("a").unwrap().dir, new_root.join("123").join("ext"));
     assert!(list.relocate(&new_root).is_empty(), "nothing moves twice");
+}
+
+#[test]
+fn a_store_install_is_told_from_an_ordinary_download() {
+    let page = store_page(UBOL);
+    let crx = "application/x-chrome-extension";
+    assert!(is_store_install(crx, &page));
+    assert!(!is_store_install("application/zip", &page));
+    assert!(!is_store_install(crx, "https://example.com/x"));
+    assert!(!is_store_install(crx, STORE));
 }

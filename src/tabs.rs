@@ -4,7 +4,12 @@
 //! The app calls [`Tabs::activate`] after `open`/`close`/`reopen_closed` to learn whether
 //! the now-active tab needs [`Action::Thaw`] or [`Action::Restore`].
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 pub type TabId = u64;
+
+/// Process-wide unique tab IDs so multiple windows never collide.
+static NEXT_TAB_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabState {
@@ -22,8 +27,10 @@ pub struct Tab {
     pub url: String,
     pub title: String,
     pub pinned: bool,
+    pub folder: Option<u64>,
     pub state: TabState,
     pub audible: bool,
+    pub muted: bool,
     pub form_dirty: bool,
     /// A download from this page is running (closing its page would stop it).
     pub downloading: bool,
@@ -56,12 +63,11 @@ pub struct Tabs {
     /// Tabs that must stay awake though hidden (their popup is still open).
     kept: Vec<TabId>,
     closed: Vec<(usize, Tab)>,
-    next_id: TabId,
 }
 
 impl Tabs {
     pub fn new() -> Self {
-        Tabs { next_id: 1, ..Default::default() }
+        Tabs::default()
     }
 
     pub fn list(&self) -> &[Tab] {
@@ -90,16 +96,41 @@ impl Tabs {
 
     /// Adds a tab that has no page yet (session restore). It loads when activated.
     pub fn open_discarded(&mut self, url: &str, title: &str, pinned: bool, now: u64) -> TabId {
-        let id = self.insert_tab(url, title, false, TabState::Discarded, false, now);
+        self.open_discarded_in(url, title, pinned, None, now)
+    }
+
+    pub fn open_discarded_in(&mut self, url: &str, title: &str, pinned: bool, folder: Option<u64>, now: u64) -> TabId {
+        let id = self.insert_tab_in(url, title, false, folder.filter(|_| pinned), TabState::Discarded, false, now);
         if pinned {
             self.set_pinned(id, true);
         }
         id
     }
 
+    pub fn set_folder(&mut self, id: TabId, folder: Option<u64>) {
+        if folder.is_some() {
+            self.set_pinned(id, true);
+        }
+        if let Some(t) = self.get_mut(id) {
+            t.folder = folder;
+        }
+    }
+
+    /// Removes `folder_id` from all tabs (keeps them pinned in Space outside the folder).
+    pub fn clear_folder(&mut self, folder_id: u64) {
+        for t in &mut self.tabs {
+            if t.folder == Some(folder_id) {
+                t.folder = None;
+            }
+        }
+    }
+
     fn insert_tab(&mut self, url: &str, title: &str, pinned: bool, state: TabState, after_active: bool, now: u64) -> TabId {
-        let id = self.next_id;
-        self.next_id += 1;
+        self.insert_tab_in(url, title, pinned, None, state, after_active, now)
+    }
+
+    fn insert_tab_in(&mut self, url: &str, title: &str, pinned: bool, folder: Option<u64>, state: TabState, after_active: bool, now: u64) -> TabId {
+        let id = NEXT_TAB_ID.fetch_add(1, Ordering::Relaxed);
         let at = match (after_active, self.active.and_then(|a| self.index(a))) {
             (true, Some(i)) => i + 1,
             _ => self.tabs.len(),
@@ -110,8 +141,10 @@ impl Tabs {
             url: url.into(),
             title: title.into(),
             pinned,
+            folder,
             state,
             audible: false,
+            muted: false,
             form_dirty: false,
             downloading: false,
             hidden_since: Some(now),
@@ -341,17 +374,30 @@ impl Tabs {
         Some(id)
     }
 
+    /// How long a tab has been out of use. None: on screen, or it must stay awake.
+    fn idle(&self, t: &Tab, now: u64) -> Option<u64> {
+        if self.on_screen(t.id) || self.kept.contains(&t.id) || t.audible || t.form_dirty || t.downloading {
+            return None;
+        }
+        t.hidden_since.map(|since| now.saturating_sub(since))
+    }
+
+    /// Over the memory limit: the tab with a page that was unseen longest (at least `min` s), to
+    /// [`Tabs::unload`], and for how long.
+    pub fn idle_longest(&self, now: u64, min: u64) -> Option<(u64, TabId)> {
+        self.tabs
+            .iter()
+            .filter(|t| t.state != TabState::Discarded)
+            .filter_map(|t| Some((self.idle(t, now)?, t.id)))
+            .filter(|&(idle, _)| idle >= min)
+            .max_by_key(|&(idle, id)| (idle, std::cmp::Reverse(id)))
+    }
+
     pub fn tick(&mut self, now: u64, p: &Policy) -> Vec<Action> {
-        let active = self.active;
-        let shown = &self.shown;
-        let kept = &self.kept;
+        let idle: Vec<_> = self.tabs.iter().map(|t| self.idle(t, now)).collect();
         let mut out = Vec::new();
-        for t in &mut self.tabs {
-            if Some(t.id) == active || shown.contains(&t.id) || kept.contains(&t.id) || t.audible || t.form_dirty || t.downloading {
-                continue;
-            }
-            let Some(since) = t.hidden_since else { continue };
-            let idle = now.saturating_sub(since);
+        for (t, idle) in self.tabs.iter_mut().zip(idle) {
+            let Some(idle) = idle else { continue };
             if t.state != TabState::Discarded && idle >= p.discard_after_s {
                 t.state = TabState::Discarded;
                 out.push(Action::Discard(t.id));

@@ -106,13 +106,13 @@ pub fn send_ctrl_key(key: u8) {
     }
 }
 
-/// The exe that starts Lepton: `lepton.exe` even while the WebView2 stand-in
-/// (`lepton-webview.exe`, next to it) runs, so the default-browser entry, shortcuts and the
+/// The exe that starts Lutra: `lutra.exe` even while the WebView2 stand-in
+/// (`lutra-webview.exe`, next to it) runs, so the default-browser entry, shortcuts and the
 /// uninstall icon keep pointing at the one that switches to the engine once it's downloaded.
 pub fn launcher_exe() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let is_alt = exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("lepton-webview.exe"));
-    let main = exe.with_file_name("lepton.exe");
+    let is_alt = exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("lutra-webview.exe"));
+    let main = exe.with_file_name("lutra.exe");
     Some(if is_alt && main.is_file() { main } else { exe })
 }
 
@@ -251,5 +251,19 @@ impl HasWindowHandle for Parent {
         let raw = RawWindowHandle::Win32(Win32WindowHandle::new(h));
         // SAFETY: the main window outlives every page created with it.
         Ok(unsafe { WindowHandle::borrow_raw(raw) })
+    }
+}
+
+/// The user moved the mouse or typed less than `within` ago, with a window of ours in front.
+#[cfg(all(windows, feature = "cef"))]
+pub fn user_busy_here(within: std::time::Duration) -> bool {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        pid == std::process::id() && GetLastInputInfo(&mut last).as_bool() && (GetTickCount().wrapping_sub(last.dwTime) as u128) < within.as_millis()
     }
 }

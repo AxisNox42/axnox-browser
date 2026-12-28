@@ -87,3 +87,17 @@ fn clear_forgets_everything() {
     h.visit("https://c.com/", "C", 3).unwrap();
     assert_eq!(h.suggest("c", 8).unwrap().len(), 1);
 }
+
+#[test]
+fn recent_and_delete() {
+    let h = History::open_in_memory().unwrap();
+    h.visit("https://a.com/", "Alpha", 10).unwrap();
+    h.visit("https://b.com/", "Beta", 20).unwrap();
+    let r = h.recent("", 10).unwrap();
+    assert_eq!(r.len(), 2);
+    assert_eq!(r[0].url, "https://b.com/");
+    h.delete("https://b.com/").unwrap();
+    let r = h.recent("alpha", 10).unwrap();
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].url, "https://a.com/");
+}

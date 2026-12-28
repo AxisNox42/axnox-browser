@@ -1,6 +1,6 @@
-//! Lepton as a DLL for CEF's bootstrap.exe (shipped renamed as `lepton.exe`, with Lepton's icons
+//! Lutra as a DLL for CEF's bootstrap.exe (shipped renamed as `lutra.exe`, with Lutra's icons
 //! and version info): bootstrap starts the engine sandbox, then calls `RunWinMain` here. Every
-//! engine process (renderer, GPU, …) is that same exe, so Task Manager still shows only Lepton.
+//! engine process (renderer, GPU, …) is that same exe, so Task Manager still shows only Lutra.
 //! Without the CEF engine there is nothing to build here.
 #![cfg_attr(not(feature = "cef"), allow(unused))]
 #[cfg(all(windows, feature = "cef"))]
@@ -16,8 +16,8 @@ pub extern "system" fn RunWinMain(
     sandbox_info: *mut std::ffi::c_void,
     _version_info: *mut std::ffi::c_void,
 ) -> i32 {
-    // the engine is downloaded later (libcef.dll is delay-loaded): until it's there, Lepton runs
-    // on WebView2 (`lepton-webview.exe`, the other build in the install folder) instead
+    // the engine is downloaded later (libcef.dll is delay-loaded): until it's there, Lutra runs
+    // on WebView2 (`lutra-webview.exe`, the other build in the install folder) instead
     match engine_dir() {
         Some(Some(dir)) => {
             set_dll_dir(&dir);
@@ -50,6 +50,12 @@ fn engine_dir() -> Option<Option<std::path::PathBuf>> {
         return Some(None);
     }
     let m = lepton::engine_pkg::builtin();
+    // the first start after a rename: the engine moves with the folder it is in. Before it is
+    // loaded, a loaded libcef.dll would keep the folder from ever moving.
+    let test = std::env::var_os(lepton::engine_pkg::ROOT_ENV).is_some() || std::env::args().any(|a| a == "--data-dir");
+    if let (false, Some(local)) = (test, std::env::var_os("LOCALAPPDATA")) {
+        lepton::store::move_old_dir(std::path::Path::new(&local));
+    }
     let root = lepton::engine_pkg::root();
     // the built-in engine, or until it is downloaded the previous build of the same CEF release
     let v = lepton::engine_pkg::usable(&root, &m.version)?;
@@ -67,10 +73,10 @@ fn set_dll_dir(dir: &std::path::Path) {
     }
 }
 
-/// Starts `lepton-webview.exe` with our arguments and ends (it fetches the engine meanwhile).
+/// Starts `lutra-webview.exe` with our arguments and ends (it fetches the engine meanwhile).
 #[cfg(all(windows, feature = "cef"))]
 fn run_fallback() -> i32 {
-    let Some(alt) = std::env::current_exe().ok().map(|e| e.with_file_name("lepton-webview.exe")) else { return 1 };
+    let Some(alt) = std::env::current_exe().ok().map(|e| e.with_file_name("lutra-webview.exe")) else { return 1 };
     match std::process::Command::new(alt).args(std::env::args_os().skip(1)).spawn() {
         Ok(_) => 0,
         Err(_) => 1,

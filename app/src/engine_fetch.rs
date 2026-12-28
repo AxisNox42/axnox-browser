@@ -1,4 +1,4 @@
-//! The downloadable engine (CEF), seen from the WebView2 build (`lepton-webview.exe`), which runs
+//! The downloadable engine (CEF), seen from the WebView2 build (`lutra-webview.exe`), which runs
 //! while the engine isn't there yet: fetch it in the background, check it, unpack it, then offer
 //! to restart into it. The CEF build only tidies old engine versions.
 //! See docs/Plans/2026-12-13_engine-download_spec.md.
@@ -12,13 +12,13 @@ use std::time::{Duration, Instant};
 static RETRY: AtomicBool = AtomicBool::new(false);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// The installed layout has the engine build next to us (`lepton.dll`); a plain development build
+/// The installed layout has the engine build next to us (`lutra.dll`); a plain development build
 /// of the WebView2 app doesn't fetch 130 MB unless a test points it at a server.
 pub fn wanted() -> bool {
     if cfg!(feature = "cef") {
         return on_previous();
     }
-    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("lepton.dll"))).is_some_and(|p| p.is_file());
+    let beside = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("lutra.dll"))).is_some_and(|p| p.is_file());
     beside || std::env::var_os("LEPTON_ENGINE_URL").is_some()
 }
 
@@ -142,11 +142,11 @@ fn download(m: &Manifest, part: &std::path::Path) -> Result<(), String> {
     }
 }
 
-/// Starts Lepton again through `lepton.exe` (which now finds the engine) once this process has
+/// Starts Lutra again through `lutra.exe` (which now finds the engine) once this process has
 /// gone, so the new start doesn't just hand its links to us. The caller quits right after.
 pub fn restart(data_dir: Option<&std::path::Path>) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let target: PathBuf = exe.with_file_name("lepton.exe");
+    let target: PathBuf = exe.with_file_name("lutra.exe");
     let target = if target.is_file() { target } else { exe };
     let mut c = std::process::Command::new(target);
     c.arg("--wait-pid").arg(std::process::id().to_string());

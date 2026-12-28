@@ -1,33 +1,41 @@
-//! Internal pages (`lepton://newtab`, `lepton://settings`). WebView2 can't load a custom scheme
-//! directly, so wry serves them at `https://lepton.localhost/…`; the address bar shows `lepton://…`.
-//! Addresses from the AxNox Browser days (`axnox://…`, saved sessions, history) still open.
+//! Internal pages (`lutra://newtab`, `lutra://settings`). WebView2 can't load a custom scheme
+//! directly, so wry serves them at `https://lutra.localhost/…`; the address bar shows `lutra://…`.
+//! Addresses from before the renames (`lepton://…`, `axnox://…`: saved sessions, history) still open.
 use std::borrow::Cow;
 use http::{header::CONTENT_TYPE, Request, Response};
 
-pub const SCHEME: &str = "lepton";
+pub const SCHEME: &str = "lutra";
 #[cfg(not(target_os = "macos"))]
-pub const ORIGIN: &str = "https://lepton.localhost/";
+pub const ORIGIN: &str = "https://lutra.localhost/";
 /// WebKit loads the custom scheme itself.
 #[cfg(target_os = "macos")]
-pub const ORIGIN: &str = "lepton://localhost/";
+pub const ORIGIN: &str = "lutra://localhost/";
 /// How the browser's own pages start in the address bar.
-pub const PREFIX: &str = "lepton://";
-/// The same before the rename.
-const OLD_PREFIX: &str = "axnox://";
+pub const PREFIX: &str = "lutra://";
+/// The same before the renames.
+const OLD_PREFIXES: [&str; 2] = ["lepton://", "axnox://"];
 #[cfg(not(target_os = "macos"))]
-const OLD_ORIGIN: &str = "https://axnox.localhost/";
+const OLD_ORIGINS: [&str; 2] = ["https://lepton.localhost/", "https://axnox.localhost/"];
 #[cfg(target_os = "macos")]
-const OLD_ORIGIN: &str = "axnox://localhost/";
-pub const NEWTAB: &str = "lepton://newtab";
-pub const SETTINGS: &str = "lepton://settings";
-/// First-run setup, opened once after install (and from Settings > 시작).
-pub const WELCOME: &str = "lepton://welcome";
-/// How-to pages with pictures (menu › 사용 방법, F1).
-pub const HELP: &str = "lepton://help";
+const OLD_ORIGINS: [&str; 2] = ["lepton://localhost/", "axnox://localhost/"];
 
-pub const EXTENSIONS: &str = "lepton://extensions";
+/// `url` after whichever of `prefixes` it starts with.
+fn after<'a>(url: &'a str, prefixes: &[&str]) -> Option<&'a str> {
+    prefixes.iter().find_map(|p| url.strip_prefix(p))
+}
+pub const NEWTAB: &str = "lutra://newtab";
+pub const SETTINGS: &str = "lutra://settings";
+/// First-run setup, opened once after install (and from Settings > 시작).
+pub const WELCOME: &str = "lutra://welcome";
+/// How-to pages with pictures (menu › 사용 방법, F1).
+pub const HELP: &str = "lutra://help";
+/// The empty second pane of a dual tab, until a link is clicked.
+pub const DUAL: &str = "lutra://dual";
+
+pub const EXTENSIONS: &str = "lutra://extensions";
+pub const HISTORY: &str = "lutra://history";
 /// What changed in each version, with pictures (opened once after an update).
-pub const NEWS: &str = "lepton://news";
+pub const NEWS: &str = "lutra://news";
 
 /// The update news (`pages/news.json`): `[{ "version": "1.1.0", ... }]`.
 const NEWS_JSON: &str = include_str!("../pages/news.json");
@@ -42,7 +50,7 @@ pub fn has_news(version: &str) -> bool {
 
 /// What to give the web view for a URL the user (or the app) wants to open.
 pub fn to_load(url: &str) -> String {
-    match url.strip_prefix(PREFIX).or_else(|| url.strip_prefix(OLD_PREFIX)) {
+    match url.strip_prefix(PREFIX).or_else(|| after(url, &OLD_PREFIXES)) {
         Some(rest) => format!("{ORIGIN}{rest}"),
         None => url.to_string(),
     }
@@ -50,14 +58,14 @@ pub fn to_load(url: &str) -> String {
 
 /// What to show in the address bar and store for a URL the web view reports.
 pub fn to_display(url: &str) -> String {
-    match url.strip_prefix(ORIGIN).or_else(|| url.strip_prefix(OLD_ORIGIN)).or_else(|| url.strip_prefix(OLD_PREFIX)) {
+    match url.strip_prefix(ORIGIN).or_else(|| after(url, &OLD_ORIGINS)).or_else(|| after(url, &OLD_PREFIXES)) {
         Some(rest) => format!("{PREFIX}{}", rest.trim_end_matches('/')),
         None => url.to_string(),
     }
 }
 
 pub fn is_internal(url: &str) -> bool {
-    url.starts_with(PREFIX) || url.starts_with(OLD_PREFIX)
+    url.starts_with(PREFIX) || after(url, &OLD_PREFIXES).is_some()
 }
 
 pub fn is_newtab(url: &str) -> bool {
@@ -95,6 +103,7 @@ macro_rules! files {
 /// Everything the internal pages are made of (`x.html` is served as `x`).
 const FILES: &[(&str, &[u8])] = files![
     "newtab.html",
+    "dual.html",
     "settings.html",
     "settings.js",
     "welcome.html",
@@ -103,9 +112,42 @@ const FILES: &[(&str, &[u8])] = files![
     "help.js",
     "extensions.html",
     "extensions.js",
+    "history.html",
+    "history.js",
     "news.html",
     "news.js",
     "news.json",
+    "news/1.8.0-video.webp",
+    "news/1.7.0-before.webp",
+    "news/1.7.0-after.webp",
+    "news/1.7.0-menu.webp",
+    "news/1.6.0-memory-before.webp",
+    "news/1.6.0-memory-after.webp",
+    "news/1.6.0-limit.webp",
+    "news/1.5.1-ctrl-before.webp",
+    "news/1.5.1-ctrl-after.webp",
+    "news/1.5.0-dual-link.webp",
+    "news/1.5.0-dual-buttons.webp",
+    "news/1.4.0-gesture-draw.webp",
+    "news/1.4.0-gesture-choose.webp",
+    "news/1.4.0-gesture-site.webp",
+    "news/1.3.0-name-before.webp",
+    "news/1.3.0-name-after.webp",
+    "news/1.2.7-video-before.webp",
+    "news/1.2.7-video-after.webp",
+    "news/1.2.8-store-before.webp",
+    "news/1.2.8-store-after.webp",
+    "news/1.2.8-panel-before.webp",
+    "news/1.2.8-panel-after.webp",
+    "news/1.2.6-loading-before.webp",
+    "news/1.2.6-loading-after.webp",
+    "news/1.2.5-newtab-before.webp",
+    "news/1.2.5-newtab-after.webp",
+    "news/1.2.4-slide-before.webp",
+    "news/1.2.4-slide-after.webp",
+    "news/1.2.3-sidebar-before.webp",
+    "news/1.2.3-sidebar-after.webp",
+    "news/1.2.3-rightclick-after.webp",
     "news/1.2.2-space-x-before.webp",
     "news/1.2.2-space-x-after.webp",
     "news/1.2.2-switch-before.webp",

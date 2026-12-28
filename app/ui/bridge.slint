@@ -9,6 +9,9 @@ export enum BarEdge { top, bottom, left, right }
 // `missing`: done, but the file is gone.
 export enum DlLook { running, paused, done, failed, missing }
 // A command about one download, or (clear, open-dir, panel) the whole list.
+// The buttons on the divider of two panes.
+export enum DualCmd { swap, link, ungroup }
+
 export enum DlCmd { open, folder, pause, resume, cancel, retry, remove, clear, open-dir, panel }
 
 // One row of a menu. `gap`: a line above it.
@@ -49,6 +52,7 @@ export struct TabData {
     pinned: bool,
     state: TabLook,
     audible: bool,
+    muted: bool,
     loading: bool,
     // site favicon; `has-icon` false shows the first-letter badge
     icon: image,
@@ -61,6 +65,10 @@ export struct TabData {
     icons: [image],
     // shown in its own floating window
     floating: bool,
+    // Space folder row (id = folder id) or tab nested inside a folder
+    is-folder: bool,
+    folder-open: bool,
+    in-folder: bool,
 }
 
 // One line of parts in a bar. `tabs-plus`: the tab strip draws "+" after its last tab.
@@ -76,7 +84,6 @@ export struct BarData {
     mode: BarKind,
     rows: [RowData],
     // holds the address box: an auto-hide bar stays out while typing
-    has-address: bool,
     // a side bar with the tab list: its inner edge can be dragged to resize it
     resizable: bool,
 }
@@ -88,6 +95,10 @@ export struct SuggestData {
     host: string,
     has-icon: bool,
     icon: image,
+    // right-aligned hint (shortcut key or "탭" / "잠든 탭" / "기록")
+    hint: string,
+    // optional action token for command palette rows (falls back to url when empty)
+    action: string,
 }
 
 // One row of the toolbar's extension list.
@@ -125,6 +136,19 @@ export struct PaneBox {
     focused: bool,
 }
 
+// A pane whose page is still on its way: what it will be, and that it is coming.
+export struct LoadingBox {
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    site: string,
+    // site icon, or the letter shown when there is none
+    badge: string,
+    has-icon: bool,
+    icon: image,
+}
+
 // The gap between two split panes. `row`: panes side by side (drag left/right).
 export struct DividerBox {
     x: length,
@@ -138,17 +162,34 @@ export global Bridge {
     // compact auto-hide: where the pointer is in the window (logical px), fed by the app
     // (app/src/cursor.rs). Off (`cursor-live` false): the TouchAreas' own hover decides.
     in property <bool> cursor-live;
+    // Windows: the app slides compact panels over the page (app/src/browser/slide.rs). The chrome
+    // puts them in their place at once and keeps them a moment after they go.
+    in property <bool> slides;
+    // flipped by the app to have the whole window drawn again
+    in property <bool> redraw;
     in property <bool> cursor-in;
     in property <length> cursor-x;
     in property <length> cursor-y;
+    // a mouse button is held (a drag whose release never arrived ends without it)
+    in property <bool> cursor-down;
+    // goes up each time the mouse moves
+    in property <int> cursor-moves;
+    // compact: a panel has been out for long with the pointer elsewhere: which one, what holds
+    // it (see AutoBar.holders). For the log only.
+    callback held(string, int);
     public pure function hit(x: length, y: length, w: length, h: length) -> bool {
         cursor-in && cursor-x >= x && cursor-x < x + w && cursor-y >= y && cursor-y < y + h
     }
     // split view: panes of the shown group and the dividers between them (empty: not split)
     in property <[PaneBox]> panes;
+    in property <[LoadingBox]> loading-panes;
     in property <[DividerBox]> dividers;
     // divider index, where it starts now (page-area coordinates), mouse let go
     callback divider-moved(int, length, bool);
+    // two panes, and links of the first open in the second (dual tab)
+    in property <bool> dual-ready;
+    in property <bool> dual-linked;
+    callback dual(DualCmd);
     // a tab is dragged; let go; given up
     callback tab-drag(DragData);
     callback tab-drop(DragData);
@@ -180,6 +221,7 @@ export global Bridge {
     callback win-resize(int);
     // the chosen built-in app icon (window and taskbar)
     in property <image> app-icon;
+    in-out property <bool> private-mode: false;
     in property <string> engine-name;
     in property <EngineBarData> engine-bar;
     // rows of the main menu and of the open tab menu; `menu-gaps`: how many have a line above
@@ -187,7 +229,6 @@ export global Bridge {
     in property <int> menu-gaps;
     in property <[MenuData]> tab-menu-rows;
     in property <string> version;
-    in-out property <bool> address-focused;
     in property <[DownloadData]> downloads;
     // running or paused downloads, and their overall progress (-1: unknown sizes only)
     in property <int> dl-active;
@@ -212,12 +253,17 @@ export global Bridge {
     callback engine-hide();
     callback close-tab(int);
     callback activate-tab(int);
+    callback toggle-mute(int);
+    callback add-folder();
+    callback toggle-folder(int);
+    callback rename-folder(int, string);
+    callback remove-folder(int);
     // the X of a split group's row: every pane's tab
     callback close-group(int);
     // "↓ 탭 정리": closes the one-time tabs
     callback clear-temporary();
     // a tab menu is about to open for such a tab: fills `tab-menu-rows` at once
-    callback tab-menu-opening(bool, bool, bool);
+    callback tab-menu-opening(bool, bool, bool, bool, bool);
     // tab id, row
     callback tab-menu-pick(int, int);
     // the right-click menu of a page: its rows, a pick (row), a key (↑ ↓ Enter), closed
@@ -259,14 +305,28 @@ export global Overlay {
     in-out property <bool> peek-tabs: true;
     in-out property <bool> cmd-new;
     in-out property <string> cmd-text;
+    in-out property <string> cmd-placeholder;
     in-out property <int> sugg-index: -1;
 
     in-out property <bool> menu-open;
     in-out property <bool> about-open;
     in-out property <length> menu-x;
     in-out property <length> menu-y;
+    // the main menu at the pointer (right click on an empty spot of a side bar): menu-x is its left edge
+    in-out property <bool> menu-at-pointer;
+    public function bar-menu(x: length, y: length) {
+        menu-x = x;
+        menu-y = y;
+        menu-at-pointer = true;
+        tab-menu-id = -1;
+        ext-open = false;
+        ext-popup-open = false;
+        dl-open = false;
+        menu-open = true;
+    }
 
-    // Downloads panel: its right edge and top.
+    // Downloads panel: its right edge and top. `dl-bar`: opened with the button in a bar.
+    in-out property <bool> dl-bar;
     in-out property <bool> dl-open;
     in-out property <length> dl-x;
     in-out property <length> dl-y;

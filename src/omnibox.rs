@@ -6,7 +6,7 @@ use std::net::Ipv4Addr;
 /// Characters kept as-is in a search query; everything else is percent-encoded.
 const QUERY: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~').remove(b'(').remove(b')');
 
-const SCHEMES: [&str; 6] = ["http", "https", "file", "lepton", "axnox", "about"];
+const SCHEMES: [&str; 7] = ["http", "https", "file", "lutra", "lepton", "axnox", "about"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchEngine {

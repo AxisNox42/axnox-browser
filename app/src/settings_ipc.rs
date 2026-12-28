@@ -77,6 +77,26 @@ pub fn handle(b: &mut Browser, from: TabId, body: &str) {
             crate::events::push(crate::events::Ev::EngineCmd(cmd));
         }
         Some("open_download_dir") => crate::platform::open_folder(b.download_dir().map(std::path::PathBuf::from)),
+        Some("history_list") => {
+            let q = msg.get("q").and_then(Value::as_str).unwrap_or("");
+            reply_history(b, from, q);
+        }
+        Some("history_delete") => {
+            if let Some(url) = msg.get("url").and_then(Value::as_str) {
+                b.delete_history(url);
+            }
+            let q = msg.get("q").and_then(Value::as_str).unwrap_or("");
+            reply_history(b, from, q);
+        }
+        Some("history_clear") => {
+            b.clear_history();
+            reply_history(b, from, "");
+        }
+        Some("history_open") => {
+            if let Some(url) = msg.get("url").and_then(Value::as_str) {
+                b.open_tab(url, true, true);
+            }
+        }
         _ => {}
     }
 }
@@ -100,6 +120,19 @@ fn engine_icons(b: &Browser) -> serde_json::Value {
     out.into()
 }
 
+/// Mouse gestures for the settings page: the shapes (with what they usually do) and what can be
+/// chosen. Null where there are none (they need the engine's own windows).
+fn gestures() -> Value {
+    use lepton::gesture::{arrows, id, ACTIONS, SHAPES};
+    if !cfg!(all(windows, feature = "cef")) {
+        return Value::Null;
+    }
+    json!({
+        "shapes": SHAPES.iter().map(|(n, d, a)| json!({ "id": n, "arrows": arrows(d), "usual": id(*a) })).collect::<Vec<_>>(),
+        "actions": ACTIONS.iter().map(|(id, _, l)| json!({ "id": id, "name": l })).collect::<Vec<_>>(),
+    })
+}
+
 fn reply(b: &Browser, to: TabId) {
     let data = json!({
         "settings": b.settings,
@@ -110,8 +143,17 @@ fn reply(b: &Browser, to: TabId) {
         "isDefault": crate::default_browser::is_default(),
         "appIcons": crate::app_icon::data_urls(),
         "engine": b.engine_json(),
+        "gestures": gestures(),
     });
     if let Some(p) = b.page(to) {
         p.eval(&format!("window.axnoxSettings && window.axnoxSettings({data})"));
+    }
+}
+
+fn reply_history(b: &Browser, to: TabId, query: &str) {
+    let items = b.recent_history(query, 200);
+    let data = json!({ "items": items, "private": b.private });
+    if let Some(p) = b.page(to) {
+        p.eval(&format!("window.axnoxHistory && window.axnoxHistory({data})"));
     }
 }

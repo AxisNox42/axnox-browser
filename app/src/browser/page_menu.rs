@@ -25,7 +25,11 @@ impl Browser {
     pub(super) fn page_menu(&mut self, id: TabId, menu: Rc<PageMenu>) {
         self.page_menu = None;
         let nav = self.meta.get(&id).map(|m| Nav { back: m.back, forward: m.forward }).unwrap_or_default();
-        let mut rows = cm::build(&menu.target, &menu.items, nav, &self.settings.search.name, chrome::MAC);
+        let mut target = menu.target.clone();
+        target.gestures_off = self.site_gestures_off(&target.page).filter(|_| self.settings.mouse_gestures);
+        target.dark_off = self.site_dark_off(&target.page);
+        target.dual = self.dual_fits(id);
+        let mut rows = cm::build(&target, &menu.items, nav, &self.settings.search.name, chrome::MAC);
         // splitting is set to floating windows: "beside" would open one too
         if self.mode() == SplitMode::Float {
             rows.retain(|r| !matches!(r.cmd, PageCmd::OpenRight(_)));
@@ -137,6 +141,7 @@ impl Browser {
                 let t = self.open_tab(&url, true, false);
                 self.split_with(t, Side::Right);
             }
+            PageCmd::OpenDual(url) => self.dual_open(tab, &url),
             PageCmd::OpenFloat(url) => {
                 let t = self.open_tab(&url, true, false);
                 self.float_tab(t, None, false);
@@ -175,6 +180,8 @@ impl Browser {
                 }
             }
             PageCmd::Pip => self.pip_tab(tab),
+            PageCmd::SiteGestures => self.toggle_site_gestures(tab),
+            PageCmd::SiteDark => self.toggle_site_dark(tab),
         }
         drop(open);
     }

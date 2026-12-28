@@ -69,7 +69,7 @@ fn session_roundtrip() {
     let p = d.path().join("session.json");
     let s = Session {
         version: SESSION_VERSION,
-        tabs: vec![SessionTab { url: "https://a.com/".into(), title: "A".into(), pinned: true }],
+        tabs: vec![SessionTab { url: "https://a.com/".into(), title: "A".into(), pinned: true, folder: None }],
         active: 0,
         ..Session::default()
     };
@@ -197,11 +197,13 @@ fn app_icon_names_map_to_exe_icon_order() {
 
 #[test]
 fn old_data_folder_moves_to_the_new_name_once() {
-    use lepton::store::move_old_dir;
-    use lepton::{APP_NAME, OLD_APP_NAME};
+    use lepton::store::{app_dir, move_old_dir};
+    use lepton::APP_NAME;
+    const OLD_APP_NAME: &str = "Lepton";
     let t = tempfile::tempdir().unwrap();
     std::fs::create_dir(t.path().join(OLD_APP_NAME)).unwrap();
     std::fs::write(t.path().join(OLD_APP_NAME).join("settings.json"), "{}").unwrap();
+    assert_eq!(app_dir(t.path()), t.path().join(OLD_APP_NAME), "in use until it has moved");
     let d = move_old_dir(t.path());
     assert_eq!(d, t.path().join(APP_NAME));
     assert!(d.join("settings.json").is_file());
@@ -210,4 +212,37 @@ fn old_data_folder_moves_to_the_new_name_once() {
     std::fs::create_dir(t.path().join(OLD_APP_NAME)).unwrap();
     assert_eq!(move_old_dir(t.path()), t.path().join(APP_NAME));
     assert!(t.path().join(OLD_APP_NAME).exists());
+}
+
+#[test]
+fn the_latest_old_name_is_the_one_that_moves() {
+    use lepton::store::{app_dir, move_old_dir};
+    let t = tempfile::tempdir().unwrap();
+    assert_eq!(app_dir(t.path()), t.path().join("Lutra"), "a new install");
+    // straight from before 0.8.0
+    std::fs::create_dir_all(t.path().join("AxNox Browser").join("a")).unwrap();
+    assert!(move_old_dir(t.path()).join("a").is_dir());
+    // both left over: Lepton is the one in use
+    let t = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(t.path().join("AxNox Browser").join("a")).unwrap();
+    std::fs::create_dir_all(t.path().join("Lepton").join("b")).unwrap();
+    let d = move_old_dir(t.path());
+    assert_eq!(d, t.path().join("Lutra"));
+    assert!(d.join("b").is_dir() && !d.join("a").exists());
+    assert!(t.path().join("AxNox Browser").join("a").is_dir());
+}
+
+#[test]
+fn memory_limit_default_and_old_files() {
+    assert_eq!(Settings::default().memory_limit_mb, 300);
+    let mut s: Settings = serde_json::from_str(r#"{"freeze_after_min":2,"discard_after_min":30,"defaults_rev":2}"#).unwrap();
+    s.upgrade();
+    assert_eq!(s.memory_limit_mb, 300);
+    // someone who chose to keep tabs longer keeps them
+    let mut s: Settings = serde_json::from_str(r#"{"freeze_after_min":30,"discard_after_min":480,"defaults_rev":2}"#).unwrap();
+    s.upgrade();
+    assert_eq!(s.memory_limit_mb, 0);
+    s.memory_limit_mb = 500;
+    assert!(!s.upgrade());
+    assert_eq!(s.memory_limit_mb, 500);
 }

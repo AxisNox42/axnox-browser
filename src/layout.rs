@@ -77,7 +77,7 @@ pub enum Item {
     Downloads,
     /// The extensions button (shown only once one is installed).
     Extensions,
-    /// Opens Lepton's settings page.
+    /// Opens Lutra's settings page.
     Settings,
 }
 
@@ -130,12 +130,12 @@ impl Layout {
                     Item::Reload,
                     Item::Spacer,
                     Item::Extensions,
-                    Item::Downloads,
                     Item::Menu,
                     Item::Address,
                     Item::NewTab,
                     Item::Tabs,
                     Item::Settings,
+                    Item::Downloads,
                 ],
             }],
             ..Layout::default()

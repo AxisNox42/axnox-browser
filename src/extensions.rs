@@ -40,6 +40,11 @@ pub fn store_id(url: &str) -> Option<&str> {
     path.strip_prefix("detail/")?.split('/').find(|s| is_id(s))
 }
 
+/// A download (its type, the page it came from) that is the store's own install at work.
+pub fn is_store_install(mime: &str, page: &str) -> bool {
+    mime == "application/x-chrome-extension" && store_id(page).is_some()
+}
+
 pub fn store_page(id: &str) -> String {
     format!("{STORE}detail/{id}")
 }
@@ -443,7 +448,7 @@ impl List {
         self.items.iter().filter(|r| r.on)
     }
 
-    /// After the data folder moved (the rename to Lepton): points records whose folder is
+    /// After the data folder moved (the rename to Lutra): points records whose folder is
     /// gone at the same place under `root` (the new `extensions` folder). Returns the ids
     /// that moved; the engine must load those again from the new folder.
     pub fn relocate(&mut self, root: &Path) -> Vec<String> {

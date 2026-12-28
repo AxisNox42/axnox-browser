@@ -5,6 +5,10 @@ const CTRL: Mods = Mods { main: true, shift: false, alt: false };
 #[test]
 fn finds_by_key_and_modifiers() {
     assert_eq!(find('T' as u32, CTRL), Some(Shortcut::NewTab));
+    assert_eq!(find('N' as u32, CTRL), Some(Shortcut::NewWindow));
+    assert_eq!(find('N' as u32, Mods { shift: true, ..CTRL }), Some(Shortcut::NewPrivateWindow));
+    assert_eq!(find('M' as u32, CTRL), Some(Shortcut::MuteTab));
+    assert_eq!(find('A' as u32, Mods { shift: true, ..CTRL }), Some(Shortcut::SearchTabs));
     assert_eq!(find('T' as u32, Mods { shift: true, ..CTRL }), Some(Shortcut::Reopen));
     assert_eq!(find('T' as u32, Mods::default()), None);
     assert_eq!(find(0x34, CTRL), Some(Shortcut::TabAt(3)));
@@ -48,4 +52,12 @@ fn mac_rules() {
     assert_eq!(find_mac('T' as u32, false, true, false, false), None);
     assert_eq!(find_mac(0x09, false, true, true, false), Some(Shortcut::PrevTab));
     assert_eq!(find_mac('D' as u32, false, false, false, true), None);
+}
+
+#[test]
+fn keymap_overrides_and_disables() {
+    let (bs, warn) = parse_keymap(r#"{"search-tabs":"Ctrl+K","mute-tab":"","unknown":"Ctrl+Q","history":"bad+key+extra"}"#);
+    assert_eq!(warn.len(), 2);
+    assert!(bs.iter().any(|b| b.id == "search-tabs" && b.vk == b'K' as u32 && b.mods == CTRL));
+    assert!(!bs.iter().any(|b| b.id == "mute-tab"));
 }

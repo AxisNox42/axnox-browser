@@ -153,6 +153,8 @@ pub struct Group {
     pub root: Node,
     /// The pane with keyboard focus (the active tab while the group is shown).
     pub focus: TabId,
+    /// Dual tab: links clicked in the first pane open in the second (two panes only).
+    pub linked: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -363,11 +365,12 @@ impl Board {
                 *leaf = pair(target);
             }
             g.focus = new;
+            g.linked = false; // three panes: no "other side" any more
             return Ok(g.id);
         }
         self.next += 1;
         let id = self.next;
-        self.groups.push(Group { id, root: pair(target), focus: new });
+        self.groups.push(Group { id, root: pair(target), focus: new, linked: false });
         Ok(id)
     }
 
@@ -385,7 +388,7 @@ impl Board {
         } else {
             g.focus
         };
-        self.groups.insert(i, Group { id: g.id, root, focus });
+        self.groups.insert(i, Group { id: g.id, root, focus, linked: g.linked });
         Some(g.id)
     }
 
@@ -394,6 +397,47 @@ impl Board {
         let out = self.members(g);
         self.groups.retain(|x| x.id != g);
         out
+    }
+
+    /// Dual tab: the two panes of `g`, first (left/top) to second. None with more panes.
+    pub fn pair(&self, g: GroupId) -> Option<(TabId, TabId)> {
+        match self.members(g)[..] {
+            [a, b] => Some((a, b)),
+            _ => None,
+        }
+    }
+
+    /// Turns "links open in the other pane" on or off. False if the group can't have it.
+    pub fn set_linked(&mut self, g: GroupId, on: bool) -> bool {
+        if self.pair(g).is_none() {
+            return false;
+        }
+        if let Some(g) = self.group_mut(g) {
+            g.linked = on;
+        }
+        true
+    }
+
+    /// Puts the two pages in each other's pane; the divider stays where it is.
+    pub fn swap(&mut self, g: GroupId) -> bool {
+        if self.pair(g).is_none() {
+            return false;
+        }
+        if let Some(Node::Split { a, b, .. }) = self.group_mut(g).map(|g| &mut g.root) {
+            std::mem::swap(a, b);
+        }
+        true
+    }
+
+    /// Where a link clicked in `tab` opens, if not in `tab` itself.
+    pub fn link_target(&self, tab: TabId) -> Option<TabId> {
+        let g = self.group_of(tab).filter(|g| g.linked)?;
+        self.pair(g.id).filter(|&(a, _)| a == tab).map(|(_, b)| b)
+    }
+
+    /// Every pane whose links open in the other one.
+    pub fn link_sources(&self) -> Vec<TabId> {
+        self.groups.iter().filter(|g| g.linked).filter_map(|g| Some(self.pair(g.id)?.0)).collect()
     }
 
     pub fn set_focus(&mut self, tab: TabId) {
@@ -515,7 +559,8 @@ impl Board {
                     return None;
                 }
                 let focus = index_of(g.focus).or_else(|| first_index(&root))?;
-                Some(SessionGroup { root, focus })
+                let linked = g.linked && matches!(&root, SessionNode::Split { a, b, .. } if matches!((&**a, &**b), (SessionNode::Leaf(_), SessionNode::Leaf(_))));
+                Some(SessionGroup { root, focus, linked })
             })
             .collect();
         let floats = self
@@ -558,7 +603,8 @@ impl Board {
             }
             let focus = id_of(g.focus).filter(|t| leaves.contains(t)).unwrap_or(leaves[0]);
             b.next += 1;
-            b.groups.push(Group { id: b.next, root, focus });
+            let linked = g.linked && leaves.len() == 2;
+            b.groups.push(Group { id: b.next, root, focus, linked });
         }
         for f in floats {
             let Some(tab) = id_of(f.tab) else { continue };

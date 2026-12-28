@@ -11,7 +11,7 @@ function shot(src, kind) {
   f.append(el("figcaption", kind));
   const img = el("img");
   img.src = src;
-  img.alt = kind === "before" ? "고치기 전 화면" : kind === "after" ? "고친 뒤 화면" : "화면";
+  img.alt = kind === "before" ? "이전 화면" : kind === "after" ? "바뀐 화면" : "화면";
   img.loading = "lazy";
   img.addEventListener("click", () => {
     const z = el("div", "zoom");
@@ -27,7 +27,7 @@ function shot(src, kind) {
 }
 
 function item(it) {
-  const box = el("section", "item");
+  const box = el("section", `item ${it.kind}`);
   const h = el("h3");
   h.append(el("span", `tag ${it.kind}`, it.kind === "fix" ? "고침" : it.kind === "notice" ? "알림" : "새 기능"), document.createTextNode(it.title));
   box.append(h, el("p", null, it.text));
@@ -52,7 +52,8 @@ fetch("news.json")
     const list = document.getElementById("list");
     for (const v of all) {
       const sec = el("section", "ver");
-      const h = el("h2", null, `Lepton ${v.version}`);
+      const [major, minor] = v.version.split(".").map(Number);
+      const h = el("h2", null, `${major < 1 || (major === 1 && minor < 3) ? "Lepton" : "Lutra"} ${v.version}`); // renamed in 1.3.0
       h.append(el("small", null, v.date));
       sec.append(h);
       if (v.title) sec.append(el("p", "sub", v.title));

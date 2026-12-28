@@ -1,5 +1,5 @@
 ﻿<#
-  Build CEF 158.0.7 (same commit Lepton uses) with H.264/AAC.
+  Build CEF 158.0.7 (same commit Lutra uses) with H.264/AAC.
   Spec: docs/Plans/2026-12-13_codec-engine_spec.md
   -Phase fetch : download sources only (no build)
   -Phase hooks : gclient runhooks (automate skips them when nothing changed)

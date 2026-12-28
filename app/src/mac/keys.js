@@ -1,4 +1,4 @@
-// Lepton (macOS): page events WebKit does not report to the app, and the browser's
+// Lutra (macOS): page events WebKit does not report to the app, and the browser's
 // own shortcuts (WebKit hands every key to the page first). Messages carry a token so a
 // site cannot fake them; `post` is taken before any page script runs.
 (() => {

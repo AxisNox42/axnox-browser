@@ -14,9 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The name Windows shows in Settings > Default apps.
 pub const APP: &str = lepton::APP_NAME;
-const CLIENT: &str = r"Software\Clients\StartMenuInternet\Lepton";
-/// The registration from before the rename (AxNox Browser), replaced by this one.
-const OLD_CLIENT: &str = r"Software\Clients\StartMenuInternet\AxNox Browser";
+const CLIENT: &str = r"Software\Clients\StartMenuInternet\Lutra";
 // The link types keep their AxNox Browser ids: Windows remembers the chosen default by them.
 const URL_PROGID: &str = "AxNoxBrowserURL";
 const HTML_PROGID: &str = "AxNoxBrowserHTML";
@@ -82,7 +80,7 @@ pub fn register() -> Result<(), String> {
     let exe = exe.display().to_string();
     let open = format!("\"{exe}\" \"%1\"");
     let icon = format!("{exe},{}", ICON.load(Ordering::Relaxed));
-    for (progid, desc) in [(URL_PROGID, "Lepton URL"), (HTML_PROGID, "Lepton HTML 문서")] {
+    for (progid, desc) in [(URL_PROGID, "Lutra URL"), (HTML_PROGID, "Lutra HTML 문서")] {
         let k = format!(r"Software\Classes\{progid}");
         set(&k, None, desc)?;
         set(&format!(r"{k}\DefaultIcon"), None, &icon)?;
@@ -107,14 +105,16 @@ pub fn register() -> Result<(), String> {
         set(&format!(r"Software\Classes\{t}\OpenWithProgids"), Some(HTML_PROGID), "")?;
     }
     set(r"Software\RegisteredApplications", Some(APP), &cap)?;
-    // the old name's entry would list the app twice in Default apps
-    unsafe {
-        let _ = windows::Win32::System::Registry::RegDeleteKeyValueW(
-            HKEY_CURRENT_USER,
-            &HSTRING::from(r"Software\RegisteredApplications"),
-            &HSTRING::from(lepton::OLD_APP_NAME),
-        );
-        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(OLD_CLIENT));
+    // the old names' entries would list the app twice in Default apps
+    for old in lepton::OLD_APP_NAMES {
+        unsafe {
+            let _ = windows::Win32::System::Registry::RegDeleteKeyValueW(
+                HKEY_CURRENT_USER,
+                &HSTRING::from(r"Software\RegisteredApplications"),
+                &HSTRING::from(old),
+            );
+            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(format!(r"Software\Clients\StartMenuInternet\{old}")));
+        }
     }
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
     Ok(())

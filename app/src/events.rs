@@ -10,8 +10,13 @@ use lepton::tuning::BUSY_RETRY;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 
+pub type WinId = u64;
+
 #[derive(Debug, Clone)]
 pub enum Ev {
+    OpenWindow { private: bool },
+    CloseWindow(WinId),
+    QuitAll,
     Back,
     Forward,
     Reload,
@@ -19,6 +24,13 @@ pub enum Ev {
     NewTab,
     CloseTab(TabId),
     ActivateTab(TabId),
+    ToggleMute(TabId),
+    AddFolder,
+    ToggleFolder(u64),
+    RenameFolder(u64, String),
+    RemoveFolder(u64),
+    TabMenuOpening(lepton::menus::TabState),
+    TabMenuPick(TabId, usize),
     /// The X of a split group's row: every pane's tab.
     CloseGroup(TabId),
     ClearTemporary,
@@ -27,10 +39,17 @@ pub enum Ev {
     Command(String, bool),
     /// The main window lost keyboard focus (a click in the page).
     ChromeBlur,
+    /// Another app came to the front (`cursor.rs`; sent wherever the keyboard was).
+    LeftFront,
+    /// A mouse button went down on a page (window logical px), also when the page already had
+    /// the keyboard and so takes no new focus.
+    PagePress(f32, f32),
     EditAddress,
     Typing(String),
     AddressFocus(bool),
     Menu(Cmd),
+    /// A row of the main menu, as it is drawn now.
+    MenuPick(usize),
     TabMenu(TabId, TabCmd),
     /// A row of a page's right-click menu.
     PageMenuPick(usize),
@@ -46,6 +65,10 @@ pub enum Ev {
     FindClosed,
     OpenNotices,
     Hole(String, Option<[f32; 4]>),
+    /// The next step of a compact panel's slide.
+    SlideStep,
+    /// Next step of putting a loading view over the last page (switch number, drop the pages).
+    CoverPicture(u32, bool),
     ContentChanged,
     /// The tab sidebar's edge was dropped at this width; `true` if it was the slide-in panel.
     SideResized(f32, bool),
@@ -62,9 +85,19 @@ pub enum Ev {
     /// The window was minimized (true) or brought back (false).
     Minimized(bool),
     Tick,
+    /// Time to look at how much memory is used.
+    Memory,
+    /// The engine's GPU process (its id) can start over: no page needs what it holds.
+    #[cfg_attr(not(feature = "cef"), allow(dead_code))]
+    GpuRestart(u32),
+    /// The new one has drawn by now.
+    #[cfg_attr(not(feature = "cef"), allow(dead_code))]
+    GpuRestarted,
     /// A split divider (index in the shown list) was dragged to start at this page-area
     /// position; `true` when the mouse was let go.
     Divider(usize, f32, bool),
+    /// A button on the divider.
+    Dual(crate::DualCmd),
     TabDrag(TabDrag),
     TabDrop(TabDrag),
     TabDragCancel,
@@ -75,8 +108,9 @@ pub enum Ev {
     /// A row of the toolbar's extension list (-1: manage them).
     ExtPick(i32),
     /// Another start of the browser (a link clicked in another app) handed these over;
-    /// empty: just show the window.
-    Remote(Vec<String>),
+    /// empty: just show the window. The sender tells that start they are open (see `single`);
+    /// dropped unused, it opens them itself.
+    Remote(Vec<String>, Option<std::sync::mpsc::Sender<()>>),
     /// The downloadable engine's state, from its worker thread.
     Engine(lepton::engine_pkg::State),
     /// The engine banner / settings card.
@@ -153,6 +187,8 @@ pub enum PageEv {
     FullScreen(bool),
     Audible(bool),
     FormDirty(bool),
+    /// How far down the page was as it left the screen.
+    Scrolled(f64),
     Focused,
     Ipc(String),
     Pip(PipMsg),
@@ -166,12 +202,23 @@ pub enum PageEv {
     Favicon(Vec<u8>),
     /// Shows a new page even if it has not finished loading (fallback timer).
     Reveal,
+    /// The page takes a while: time for a loading view.
+    Slow,
     /// A page shown aside while the last one stays has drawn (or took too long), with the number of the switch.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Painted(u32),
     /// A right-click: the browser draws the menu (Windows; WebKit shows its own).
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Menu(std::rc::Rc<crate::webview::PageMenu>),
+    /// A mouse gesture was drawn on the page.
+    #[cfg_attr(not(feature = "cef"), allow(dead_code))]
+    Gesture(lepton::gesture::Action),
+    /// Dual tab: a link of the first pane, to open in the second.
+    #[cfg_attr(not(feature = "cef"), allow(dead_code))]
+    DualLink(String),
+    /// A link to open in a new tab (Ctrl+click, middle click); `true`: and go to it.
+    #[cfg_attr(not(feature = "cef"), allow(dead_code))]
+    OpenLink(String, bool),
     /// A capture of the page as PNG (empty: it failed); `true`: for the clipboard.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Captured(Vec<u8>, bool),
@@ -219,22 +266,31 @@ pub struct Staged {
     pub manifest: lepton::extensions::Manifest,
 }
 
-type Handler = Box<dyn FnMut(Ev) -> Result<(), Ev>>;
+type Queued = (Option<WinId>, Ev);
+type Handler = Box<dyn FnMut(Option<WinId>, Ev) -> Result<(), Queued>>;
 
 thread_local! {
-    static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
+    static QUEUE: RefCell<VecDeque<Queued>> = const { RefCell::new(VecDeque::new()) };
     static SCHEDULED: Cell<bool> = const { Cell::new(false) };
     static HANDLER: RefCell<Option<Handler>> = const { RefCell::new(None) };
 }
 
 /// `f` gives the event back when it is busy (e.g. a page is being created and the message
 /// loop ran us re-entrantly); it is then retried a moment later.
-pub fn set_handler(f: impl FnMut(Ev) -> Result<(), Ev> + 'static) {
+pub fn set_handler(f: impl FnMut(Option<WinId>, Ev) -> Result<(), Queued> + 'static) {
     HANDLER.with(|h| *h.borrow_mut() = Some(Box::new(f)));
 }
 
 pub fn push(ev: Ev) {
-    QUEUE.with(|q| q.borrow_mut().push_back(ev));
+    push_for(None, ev);
+}
+
+pub fn push_win(win: WinId, ev: Ev) {
+    push_for(Some(win), ev);
+}
+
+fn push_for(win: Option<WinId>, ev: Ev) {
+    QUEUE.with(|q| q.borrow_mut().push_back((win, ev)));
     if !SCHEDULED.with(|s| s.replace(true)) {
         slint::Timer::single_shot(std::time::Duration::ZERO, drain);
     }
@@ -246,22 +302,22 @@ fn drain() {
     SCHEDULED.with(|s| s.set(false));
     let mut flush = false;
     loop {
-        let ev = match QUEUE.with(|q| q.borrow_mut().pop_front()) {
-            Some(ev) => ev,
-            None if flush => Ev::Flush,
+        let (win, ev) = match QUEUE.with(|q| q.borrow_mut().pop_front()) {
+            Some(item) => item,
+            None if flush => (None, Ev::Flush),
             None => break,
         };
         flush = !matches!(ev, Ev::Flush);
         let Some(mut h) = HANDLER.with(|h| h.borrow_mut().take()) else {
             // Already running further up the stack: try again shortly.
-            QUEUE.with(|q| q.borrow_mut().push_front(ev));
+            QUEUE.with(|q| q.borrow_mut().push_front((win, ev)));
             retry();
             return;
         };
-        let busy = h(ev);
+        let busy = h(win, ev);
         HANDLER.with(|slot| *slot.borrow_mut() = Some(h));
-        if let Err(ev) = busy {
-            QUEUE.with(|q| q.borrow_mut().push_front(ev));
+        if let Err(item) = busy {
+            QUEUE.with(|q| q.borrow_mut().push_front(item));
             retry();
             return;
         }
@@ -281,12 +337,12 @@ impl Ev {
     pub fn log_line(&self) -> Option<String> {
         let site = crate::chrome::icon_key;
         Some(match self {
-            Ev::Hole(..) | Ev::ContentChanged | Ev::Typing(_) | Ev::Tick | Ev::Flush | Ev::TabDrag(_) | Ev::MainMoved => return None,
+            Ev::Hole(..) | Ev::SlideStep | Ev::ContentChanged | Ev::Typing(_) | Ev::Tick | Ev::Memory | Ev::Flush | Ev::TabDrag(_) | Ev::MainMoved => return None,
             Ev::Dl(DlEv::Progress { .. }) | Ev::Divider(..) => return None,
             Ev::Engine(lepton::engine_pkg::State::Downloading { .. }) => return None,
             Ev::Command(_, new) => format!("Command(new tab: {new})"),
             Ev::FindText(t) => format!("FindText({} chars)", t.chars().count()),
-            Ev::Remote(urls) => format!("Remote({})", urls.len()),
+            Ev::Remote(urls, _) => format!("Remote({})", urls.len()),
             Ev::Dl(DlEv::Started { id, tab, url, .. }) => format!("Dl Started({id}, tab {tab}, {})", site(url)),
             Ev::Dl(DlEv::State { id, state, reason, .. }) => format!("Dl State({id}, {state:?}, {reason})"),
             Ev::Ext(ExtEv::Listed(v)) => format!("Ext Listed {}", v.len()),
@@ -295,6 +351,7 @@ impl Ev {
                 PageEv::Url(u) => format!("Page({id}, Url {})", site(u)),
                 PageEv::Title(_) => format!("Page({id}, Title)"),
                 PageEv::NewWindow(u, p) => format!("Page({id}, NewWindow {}, popup: {})", site(u), p.is_some()),
+                PageEv::OpenLink(u, front) => format!("Page({id}, OpenLink {}, front: {front})", site(u)),
                 PageEv::Ipc(_) => format!("Page({id}, Ipc)"),
                 PageEv::Favicon(b) => format!("Page({id}, Favicon {} bytes)", b.len()),
                 PageEv::Captured(b, copy) => format!("Page({id}, Captured {} bytes, copy: {copy})", b.len()),

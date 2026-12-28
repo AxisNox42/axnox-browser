@@ -328,3 +328,67 @@ fn kept_tab_stays_awake_until_its_popup_closes() {
     assert!(t.tick(10_299, &p()).is_empty());
     assert_eq!(t.tick(10_300, &p()), vec![Action::Freeze(a)]);
 }
+
+#[test]
+fn multiple_windows_get_distinct_tab_ids() {
+    let (mut a, mut b) = (Tabs::new(), Tabs::new());
+    let id1 = a.open("https://a.test", false, 0);
+    let id2 = b.open("https://b.test", false, 0);
+    assert_ne!(id1, id2);
+}
+
+#[test]
+fn folders_clear_keeps_tabs_in_space() {
+    let mut t = Tabs::new();
+    let a = t.open("https://a.test", false, 0);
+    let b = t.open("https://b.test", false, 0);
+    t.set_folder(a, Some(1));
+    t.set_folder(b, Some(2));
+    assert!(t.get(a).unwrap().pinned);
+    t.clear_folder(1);
+    assert_eq!(t.get(a).unwrap().folder, None);
+    assert!(t.get(a).unwrap().pinned);
+    assert_eq!(t.get(b).unwrap().folder, Some(2));
+}
+
+#[test]
+fn memory_limit_takes_the_tab_unseen_longest() {
+    let mut t = Tabs::new();
+    let ids: Vec<_> = (0..4).map(|i| t.open("https://a.com/", false, i)).collect();
+    // seen in the order 1, 0, 2, 3 (3 is on screen)
+    for (k, i) in [1usize, 0, 2, 3].into_iter().enumerate() {
+        t.activate(ids[i], 10 * (k as u64 + 1));
+    }
+    assert_eq!(t.idle_longest(100, 60), Some((80, ids[1])));
+    assert_eq!(t.unload(ids[1], 100), Some(Action::Discard(ids[1])));
+    assert_eq!(t.idle_longest(100, 60), Some((70, ids[0])));
+    t.unload(ids[0], 100);
+    // left the screen at 40: 60 s ago
+    assert_eq!(t.idle_longest(99, 60), None);
+    assert_eq!(t.idle_longest(100, 60), Some((60, ids[2])));
+    t.unload(ids[2], 100);
+    assert_eq!(t.idle_longest(10_000, 60), None);
+}
+
+#[test]
+fn memory_limit_leaves_protected_tabs() {
+    for protect in [
+        (|t: &mut Tabs, a| t.set_audible(a, true, 0)) as fn(&mut Tabs, TabId),
+        |t, a| t.set_form_dirty(a, true, 0),
+        |t, a| t.set_downloading(a, true, 0),
+        |t, a| t.set_kept(&[a], 0),
+        |t, a| drop(t.set_shown(&[a], 0)),
+    ] {
+        let (mut t, a, _) = two();
+        assert_eq!(t.idle_longest(500, 60), Some((500, a)));
+        protect(&mut t, a);
+        assert_eq!(t.idle_longest(500, 60), None);
+    }
+}
+
+#[test]
+fn memory_limit_takes_frozen_tabs_too() {
+    let (mut t, a, _) = two();
+    t.tick(300, &p());
+    assert_eq!(t.idle_longest(300, 60), Some((300, a)));
+}

@@ -15,13 +15,13 @@ pub fn lines(board: &Board, active: TabId, area: Rect) -> Vec<Divider> {
     board.group_of(active).map(|g| dividers(&g.root, area, GAP)).unwrap_or_default()
 }
 
-/// The chrome's holes (`[x, y, w, h]` in page-area coordinates) that touch `pane`,
+/// The chrome's holes (`[x, y, w, h, corner radius]` in page-area coordinates) that touch `pane`,
 /// moved into the pane's own coordinates.
-pub fn holes_for(pane: Rect, holes: &[[f32; 4]]) -> Vec<[f32; 4]> {
+pub fn holes_for(pane: Rect, holes: &[[f32; 5]]) -> Vec<[f32; 5]> {
     holes
         .iter()
-        .filter(|[x, y, w, h]| *x < pane.x + pane.w && pane.x < x + w && *y < pane.y + pane.h && pane.y < y + h)
-        .map(|[x, y, w, h]| [x - pane.x, y - pane.y, *w, *h])
+        .filter(|[x, y, w, h, _]| *x < pane.x + pane.w && pane.x < x + w && *y < pane.y + pane.h && pane.y < y + h)
+        .map(|[x, y, w, h, r]| [x - pane.x, y - pane.y, *w, *h, *r])
         .collect()
 }
 
@@ -49,11 +49,11 @@ mod tests {
 
     #[test]
     fn holes_clipped_per_pane() {
-        let hole = [[0., 0., 300., 40.]];
+        let hole = [[0., 0., 300., 40., 8.]];
         let left = Rect { x: 0., y: 0., w: 500., h: 600. };
         let right = Rect { x: 506., y: 0., w: 500., h: 600. };
-        assert_eq!(holes_for(left, &hole), vec![[0., 0., 300., 40.]]);
+        assert_eq!(holes_for(left, &hole), vec![[0., 0., 300., 40., 8.]]);
         assert!(holes_for(right, &hole).is_empty());
-        assert_eq!(holes_for(right, &[[600., 10., 50., 50.]]), vec![[94., 10., 50., 50.]]);
+        assert_eq!(holes_for(right, &[[600., 10., 50., 50., 0.]]), vec![[94., 10., 50., 50., 0.]]);
     }
 }

@@ -37,6 +37,8 @@ impl Engine {
     pub fn is_new(&self) -> bool {
         false
     }
+
+    pub fn drop_private_context(&mut self) {}
 }
 
 pub struct Page {
@@ -167,9 +169,10 @@ impl Page {
     pub fn capture(&self, _id: TabId, _copy: bool) {}
 
     /// Creates a page as a child of `parent`, hidden until [`Page::show`].
-    pub fn create(engine: &mut Engine, parent: &impl HasWindowHandle, id: TabId, url: Option<&str>) -> std::result::Result<Page, String> {
+    pub fn create(engine: &mut Engine, parent: &impl HasWindowHandle, id: TabId, url: Option<&str>, private: bool) -> std::result::Result<Page, String> {
         let keys = keys_js();
         let b = WebViewBuilder::new_with_web_context(&mut engine.context)
+            .with_incognito(private)
             .with_url(pages::to_load(url.unwrap_or("about:blank")))
             .with_visible(false)
             .with_devtools(true)
@@ -185,6 +188,8 @@ impl Page {
                     from_script(id, m);
                 } else if body.starts_with("dirty:") {
                     push(Ev::Page(id, PageEv::FormDirty(body == "dirty:1")));
+                } else if let Some(y) = body.strip_prefix("scroll:").and_then(|y| y.parse().ok()) {
+                    push(Ev::Page(id, PageEv::Scrolled(y)));
                 } else if let Some(cmd) = body.strip_prefix("pip:") {
                     if let Some(m) = PipMsg::parse(cmd) {
                         push(Ev::Page(id, PageEv::Pip(m)));
@@ -249,6 +254,10 @@ impl Page {
     pub fn eval(&self, js: &str) {
         let _ = self.view.evaluate_script(js);
     }
+    pub fn set_muted(&self, muted: bool) {
+        let m = if muted { "true" } else { "false" };
+        self.eval(&format!("document.querySelectorAll('video,audio').forEach(e=>{{e.muted={m};}})"));
+    }
 
     /// Places the page (physical pixels, relative to the parent window), with rounded corners.
     pub fn set_bounds(&mut self, x: i32, y: i32, w: i32, h: i32, radius: i32) {
@@ -288,7 +297,9 @@ impl Page {
     pub fn settle(&self) {}
 
     /// Cuts holes (page coordinates, physical pixels) where the chrome draws over the page.
-    pub fn set_holes(&mut self, holes: Vec<[i32; 4]>) {
+    pub fn set_holes(&mut self, holes: Vec<[i32; 5]>) {
+        // corners are round on Windows only
+        let holes: Vec<[i32; 4]> = holes.into_iter().map(|[x, y, w, h, _]| [x, y, w, h]).collect();
         if holes != self.holes {
             self.holes = holes;
             self.apply_mask();

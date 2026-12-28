@@ -1,4 +1,4 @@
-// Lepton: tell the app when a form has unsent input, so the tab is never put to sleep.
+// Lutra: tell the app when a form has unsent input, so the tab is never put to sleep.
 (() => {
   if (window.top !== window) return;
   let dirty = false;
@@ -16,4 +16,12 @@
   }, true);
   addEventListener("submit", () => send(false), true);
   addEventListener("pagehide", () => send(false));
+})();
+// Lutra: how far down the page is when it leaves the screen, so a tab whose page was closed to
+// save memory opens at the same place.
+(() => {
+  if (window.top !== window) return;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && window.ipc) window.ipc.postMessage("scroll:" + Math.round(scrollY));
+  });
 })();
